@@ -118,6 +118,19 @@ namespace Starfall.EditorTools
             return light;
         }
 
+        /// <summary>
+        /// Runs URP's own material validation (what the material inspector does) on a Lit/Unlit material, so the
+        /// keywords, blend states and render queue match its properties. Without it URP silently "fixes" the
+        /// material later (e.g. when it is selected), which dropped _EMISSION from materials made with
+        /// globalIlluminationFlags = None. Emissive materials must use MaterialGlobalIlluminationFlags.RealtimeEmissive.
+        /// </summary>
+        public static Material ValidateLitMaterial(Material material)
+        {
+            BaseShaderGUI.SetMaterialKeywords(material);
+            EditorUtility.SetDirty(material);
+            return material;
+        }
+
         public static void SetFields(Object target, System.Action<SerializedObject> assign)
         {
             var so = new SerializedObject(target);

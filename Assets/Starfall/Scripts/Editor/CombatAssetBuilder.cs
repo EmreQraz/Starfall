@@ -325,16 +325,15 @@ namespace Starfall.EditorTools
             material.SetColor("_BaseColor", color);
             material.SetFloat("_Smoothness", smoothness);
             material.SetFloat("_Metallic", metallic);
-            EditorUtility.SetDirty(material);
-            return material;
+            return ValidateLitMaterial(material);
         }
 
         private static Material Emissive(Material material, Color emission)
         {
-            material.EnableKeyword("_EMISSION");
             material.SetColor("_EmissionColor", emission);
-            material.globalIlluminationFlags = MaterialGlobalIlluminationFlags.None;
-            return material;
+            // Not None: URP's validation reads None as "emission is black" and removes _EMISSION.
+            material.globalIlluminationFlags = MaterialGlobalIlluminationFlags.RealtimeEmissive;
+            return ValidateLitMaterial(material);
         }
 
         private static void RemapModelMaterials(string path, Dictionary<string, Material> materials)

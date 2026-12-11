@@ -2,6 +2,7 @@ using System.Collections.Generic;
 using UnityEditor;
 using UnityEngine;
 using UnityEngine.Rendering;
+using static Starfall.EditorTools.SceneBuildUtils;
 
 namespace Starfall.EditorTools
 {
@@ -167,31 +168,24 @@ namespace Starfall.EditorTools
             material.SetColor("_BaseColor", color);
             material.SetFloat("_Smoothness", smoothness);
             material.SetFloat("_Metallic", metallic);
-            EditorUtility.SetDirty(material);
-            return material;
+            return ValidateLitMaterial(material);
         }
 
+        /// <summary>Transparent (alpha blend), double sided. URP's validation derives blend states, ZWrite and queue.</summary>
         private static Material TransparentRing(Material material)
         {
-            const int TRANSPARENT_QUEUE = 3000;
             material.SetFloat("_Surface", 1f);
             material.SetFloat("_Blend", 0f);
             material.SetFloat("_Cull", (float)CullMode.Off);
-            material.SetFloat("_SrcBlend", (float)BlendMode.SrcAlpha);
-            material.SetFloat("_DstBlend", (float)BlendMode.OneMinusSrcAlpha);
-            material.SetFloat("_ZWrite", 0f);
-            material.SetOverrideTag("RenderType", "Transparent");
-            material.EnableKeyword("_SURFACE_TYPE_TRANSPARENT");
-            material.renderQueue = TRANSPARENT_QUEUE;
-            return material;
+            return ValidateLitMaterial(material);
         }
 
         private static Material Emissive(Material material, Color emission)
         {
-            material.EnableKeyword("_EMISSION");
             material.SetColor("_EmissionColor", emission);
-            material.globalIlluminationFlags = MaterialGlobalIlluminationFlags.None;
-            return material;
+            // Not None: URP's validation reads None as "emission is black" and removes _EMISSION.
+            material.globalIlluminationFlags = MaterialGlobalIlluminationFlags.RealtimeEmissive;
+            return ValidateLitMaterial(material);
         }
 
         private static void RemapModelMaterials(string path, Dictionary<string, Material> materials)
