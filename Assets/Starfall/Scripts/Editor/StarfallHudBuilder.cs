@@ -25,6 +25,8 @@ namespace Starfall.EditorTools
         private static readonly Vector2 HEALTH_PANEL_SIZE = new Vector2(460, 96);
         private static readonly Vector2 AMMO_PANEL_SIZE = new Vector2(260, 110);
         private static readonly Vector2 BANNER_SIZE = new Vector2(900, 130);
+        private static readonly Vector2 PAUSE_WINDOW_SIZE = new Vector2(620, 560);
+        private static readonly Vector2 PAUSE_BUTTON_SIZE = new Vector2(380, 72);
 
         private static readonly Color DIM = new Color(0f, 0.02f, 0.05f, 0.75f);
         private static readonly Color OPTION_BG = PANEL_BG;
@@ -48,6 +50,7 @@ namespace Starfall.EditorTools
                 BuildCombatHud(canvasGo.transform);
                 BuildPrompt(canvasGo.transform);
                 BuildQuestionPanel(canvasGo.transform);
+                BuildPauseMenu(canvasGo.transform);
 
                 System.IO.Directory.CreateDirectory(System.IO.Path.GetDirectoryName(PREFAB_PATH));
                 PrefabUtility.SaveAsPrefabAsset(canvasGo, PREFAB_PATH, out bool success);
@@ -85,6 +88,89 @@ namespace Starfall.EditorTools
             {
                 PrefabUtility.UnloadPrefabContents(contents);
             }
+        }
+
+        /// <summary>
+        /// Adds (or replaces) the pause menu inside the existing prefab without rebuilding the rest.
+        /// It is placed last so it draws above the question panel.
+        /// </summary>
+        [MenuItem("Starfall/Update Pause Menu In Prefab")]
+        public static void UpdatePauseMenu()
+        {
+            var contents = PrefabUtility.LoadPrefabContents(PREFAB_PATH);
+            try
+            {
+                var old = contents.transform.Find("PauseMenu");
+                if (old != null) Object.DestroyImmediate(old.gameObject);
+
+                BuildPauseMenu(contents.transform);
+                contents.transform.Find("PauseMenu").SetAsLastSibling();
+
+                PrefabUtility.SaveAsPrefabAsset(contents, PREFAB_PATH, out bool success);
+                if (!success) throw new System.InvalidOperationException($"Failed to save {PREFAB_PATH}");
+            }
+            finally
+            {
+                PrefabUtility.UnloadPrefabContents(contents);
+            }
+        }
+
+        /// <summary>Dimmed full-screen layer with a PAUSED window (Resume / Settings / Main Menu) and the settings panel.</summary>
+        private static void BuildPauseMenu(Transform parent)
+        {
+            var holder = CreateRect("PauseMenu", parent);
+            Stretch(holder);
+            var menu = holder.gameObject.AddComponent<PauseMenu>();
+
+            var root = CreateImage("PauseRoot", holder, DIM);
+            Stretch(root.rectTransform);
+
+            var window = CreateImage("Window", root.transform, NAVY);
+            Center(window.rectTransform, PAUSE_WINDOW_SIZE);
+            AddOutline(window.gameObject, CYAN);
+
+            var content = CreateRect("Content", window.transform);
+            Stretch(content, 48);
+            var layout = content.gameObject.AddComponent<VerticalLayoutGroup>();
+            layout.spacing = 18;
+            layout.childControlWidth = layout.childControlHeight = true;
+            layout.childForceExpandWidth = false;
+            layout.childForceExpandHeight = false;
+            layout.childAlignment = TextAnchor.UpperCenter;
+
+            var title = CreateText("Title", content, "PAUSED", 56, CYAN, TextAlignmentOptions.Center);
+            title.fontStyle = FontStyles.Bold;
+            title.characterSpacing = 14f;
+            AddLayout(title.gameObject, 80);
+            var subtitle = CreateText("Subtitle", content, "Station systems on standby", 24, ORANGE, TextAlignmentOptions.Center);
+            AddLayout(subtitle.gameObject, 40);
+            AddLayout(CreateRect("Spacer", content).gameObject, 16);
+
+            var buttons = CreateRect("Buttons", content);
+            var buttonLayout = buttons.gameObject.AddComponent<VerticalLayoutGroup>();
+            buttonLayout.spacing = 16;
+            buttonLayout.childControlWidth = buttonLayout.childControlHeight = true;
+            buttonLayout.childForceExpandWidth = buttonLayout.childForceExpandHeight = false;
+            buttonLayout.childAlignment = TextAnchor.UpperCenter;
+            var resume = CreateButton("ResumeButton", buttons, "RESUME", PAUSE_BUTTON_SIZE);
+            var settings = CreateButton("SettingsButton", buttons, "SETTINGS", PAUSE_BUTTON_SIZE);
+            var mainMenu = CreateButton("MainMenuButton", buttons, "MAIN MENU", PAUSE_BUTTON_SIZE);
+
+            var hint = CreateText("Hint", content, "Esc: resume", 20, new Color(TEXT.r, TEXT.g, TEXT.b, 0.45f),
+                TextAlignmentOptions.Center);
+            AddLayout(hint.gameObject, 40);
+
+            var settingsPanel = MenuSceneBuilder.BuildSettingsPanel(root.transform);
+
+            SetFields(menu, so =>
+            {
+                so.FindProperty("root").objectReferenceValue = root.gameObject;
+                so.FindProperty("buttonsRoot").objectReferenceValue = window.gameObject;
+                so.FindProperty("resumeButton").objectReferenceValue = resume;
+                so.FindProperty("settingsButton").objectReferenceValue = settings;
+                so.FindProperty("mainMenuButton").objectReferenceValue = mainMenu;
+                so.FindProperty("settingsPanel").objectReferenceValue = settingsPanel;
+            });
         }
 
         private static void BuildCrosshair(Transform parent)

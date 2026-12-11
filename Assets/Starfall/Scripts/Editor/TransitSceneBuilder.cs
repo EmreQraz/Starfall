@@ -146,6 +146,7 @@ namespace Starfall.EditorTools
             {
                 so.FindProperty("deviceName").stringValue = "weapon locker";
                 so.FindProperty("actionVerb").stringValue = "Unlock";
+                so.FindProperty("finishLabel").stringValue = "Unlock locker";
                 SetObjectArray(so.FindProperty("questions"),
                     new Object[] { Question("TR_D1_Q1_Equality"), Question("TR_D1_Q2_WhileLoop") });
                 so.FindProperty("doorToOpen").objectReferenceValue = armoryDoor;

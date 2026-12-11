@@ -16,7 +16,7 @@ namespace Starfall.UI
     public class QuestionPanel : MonoBehaviour
     {
         private const string CONTINUE_LABEL = "Continue";
-        private const string FINISH_LABEL = "Finish repair";
+        private const string DEFAULT_FINISH_LABEL = "Finish repair";
         private const string RETRY_LABEL = "Try again";
         private const string CORRECT_HEADER = "<color=#5CFF9D>CORRECT</color>";
         private const string WRONG_HEADER = "<color=#FF5C5C>INCORRECT</color>";
@@ -56,8 +56,12 @@ namespace Starfall.UI
         private bool lastAnswerCorrect;
         private Action onCompleted;
         private Action onCancelled;
+        private string finishLabel = DEFAULT_FINISH_LABEL;
 
         public bool IsOpen { get; private set; }
+
+        /// <summary>Frame on which the panel last closed; lets other Esc handlers ignore the closing key press.</summary>
+        public int ClosedFrame { get; private set; } = -1;
 
         private void Awake()
         {
@@ -87,8 +91,10 @@ namespace Starfall.UI
         /// <summary>
         /// Shows the questions in order. onCompleted runs only after all of them are answered correctly.
         /// onCancelled runs if the player closes the panel early (progress is not kept).
+        /// finishText labels the button after the last correct answer (default "Finish repair").
         /// </summary>
-        public void Open(string title, IReadOnlyList<QuestionData> questionList, Action completed, Action cancelled = null)
+        public void Open(string title, IReadOnlyList<QuestionData> questionList, Action completed, Action cancelled = null,
+            string finishText = null)
         {
             if (IsOpen)
             {
@@ -105,6 +111,7 @@ namespace Starfall.UI
             questions = questionList;
             onCompleted = completed;
             onCancelled = cancelled;
+            finishLabel = string.IsNullOrWhiteSpace(finishText) ? DEFAULT_FINISH_LABEL : finishText;
             currentIndex = 0;
             IsOpen = true;
 
@@ -154,7 +161,7 @@ namespace Starfall.UI
 
             explanationText.text = $"{(lastAnswerCorrect ? CORRECT_HEADER : WRONG_HEADER)}\n{question.Explanation}";
             bool isLast = currentIndex == questions.Count - 1;
-            continueLabel.text = !lastAnswerCorrect ? RETRY_LABEL : isLast ? FINISH_LABEL : CONTINUE_LABEL;
+            continueLabel.text = !lastAnswerCorrect ? RETRY_LABEL : isLast ? finishLabel : CONTINUE_LABEL;
             feedbackRoot.SetActive(true);
         }
 
@@ -184,6 +191,7 @@ namespace Starfall.UI
         private void Close(Action callback)
         {
             IsOpen = false;
+            ClosedFrame = Time.frameCount;
             root.SetActive(false);
             closeAction.Disable();
             if (playerLock != null) playerLock.Unlock();

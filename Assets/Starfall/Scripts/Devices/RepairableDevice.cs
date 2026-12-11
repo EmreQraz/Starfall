@@ -23,6 +23,8 @@ namespace Starfall.Devices
         [SerializeField] private string deviceName = "panel";
         [Tooltip("Verb shown in the prompt and panel title, e.g. \"Repair\" or \"Unlock\".")]
         [SerializeField] private string actionVerb = "Repair";
+        [Tooltip("Label of the question panel's button after the last correct answer.")]
+        [SerializeField] private string finishLabel = "Finish repair";
         [SerializeField] private List<QuestionData> questions = new List<QuestionData>();
 
         [Header("On repaired (optional)")]
@@ -58,7 +60,8 @@ namespace Starfall.Devices
         public void Interact()
         {
             if (!CanInteract) return;
-            questionPanel.Open($"{actionVerb.ToUpperInvariant()}: {deviceName.ToUpperInvariant()}", questions, Repair);
+            questionPanel.Open($"{actionVerb.ToUpperInvariant()}: {deviceName.ToUpperInvariant()}", questions, Repair,
+                finishText: finishLabel);
         }
 
         private void Repair()

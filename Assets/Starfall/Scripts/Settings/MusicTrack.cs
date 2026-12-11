@@ -18,6 +18,7 @@ namespace Starfall.Settings
         private void Awake()
         {
             source = GetComponent<AudioSource>();
+            source.ignoreListenerPause = true;   // music keeps playing while the pause menu pauses the SFX
             Refresh();
         }
 

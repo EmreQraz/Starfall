@@ -22,6 +22,9 @@ namespace Starfall.UI
         private CanvasGroup group;
         private bool isLoading;
 
+        /// <summary>True while a scene change is fading out.</summary>
+        public static bool IsLoading => instance != null && instance.isLoading;
+
         private void Awake()
         {
             instance = this;

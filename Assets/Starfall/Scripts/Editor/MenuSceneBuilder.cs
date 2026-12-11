@@ -112,7 +112,8 @@ namespace Starfall.EditorTools
             CreateFader();
         }
 
-        private static SettingsPanel BuildSettingsPanel(Transform parent)
+        /// <summary>Settings window (volumes, sensitivity, fullscreen); also used by the in-game pause menu.</summary>
+        public static SettingsPanel BuildSettingsPanel(Transform parent)
         {
             var holder = CreateRect("SettingsPanel", parent);
             Stretch(holder);
