@@ -65,6 +65,8 @@ namespace Starfall.Combat
         private float pitchOffset;
         private float nextShotTime;
         private float flashIntensity;
+        private Coroutine reloadRoutine;
+        private bool resumeReload;
 
         private void Awake()
         {
@@ -85,6 +87,13 @@ namespace Starfall.Combat
         {
             fireAction.Enable();
             reloadAction.Enable();
+
+            // A reload interrupted by OnDisable (e.g. a UI panel locking the player) starts over.
+            if (resumeReload)
+            {
+                resumeReload = false;
+                StartReload();
+            }
         }
 
         private void OnDisable()
@@ -93,6 +102,18 @@ namespace Starfall.Combat
             reloadAction.Disable();
             if (muzzleFlash != null) muzzleFlash.enabled = false;
             if (beam != null) beam.enabled = false;
+
+            // Disabling the component does not stop its coroutines, but deactivating the GameObject does.
+            // Cancel the reload explicitly either way so IsReloading can never stay stuck at true.
+            if (IsReloading)
+            {
+                if (reloadRoutine != null) StopCoroutine(reloadRoutine);
+                reloadRoutine = null;
+                IsReloading = false;
+                resumeReload = true;
+                ReloadingChanged?.Invoke(false);
+                AmmoChanged?.Invoke(Ammo, magazineSize);
+            }
         }
 
         /// <summary>Shows the weapon with a short raise animation and enables shooting.</summary>
@@ -118,6 +139,11 @@ namespace Starfall.Combat
         private void TryFire()
         {
             if (IsReloading || Time.time < nextShotTime) return;
+            if (viewOrigin == null)
+            {
+                if (Camera.main == null) return;
+                viewOrigin = Camera.main.transform;
+            }
             if (Ammo <= 0)
             {
                 StartReload();
@@ -183,7 +209,7 @@ namespace Starfall.Combat
         private void StartReload()
         {
             if (IsReloading || !isActiveAndEnabled) return;
-            StartCoroutine(Reload());
+            reloadRoutine = StartCoroutine(Reload());
         }
 
         private IEnumerator Reload()
@@ -201,6 +227,7 @@ namespace Starfall.Combat
 
             Ammo = magazineSize;
             IsReloading = false;
+            reloadRoutine = null;
             ReloadingChanged?.Invoke(false);
             AmmoChanged?.Invoke(Ammo, magazineSize);
         }

@@ -37,7 +37,6 @@ namespace Starfall.EditorTools
         public static void Build()
         {
             SceneBuildUtils.BuildSceneAt(SCENE_PATH, BuildContents);
-            PlaceholderSceneBuilder.BuildLevel2();
             SceneBuildUtils.UpdateBuildSettings();
         }
 
