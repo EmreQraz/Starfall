@@ -6,7 +6,9 @@ namespace Starfall.Interaction
 {
     /// <summary>
     /// Raycasts from the camera, shows the prompt of the interactable in view and
-    /// calls Interact() when the interact key is pressed. Put it on the PlayerCapsule.
+    /// calls Interact() when the interact key is pressed. An interactable that is blocked
+    /// (IBlockedInteractable, e.g. a device missing its tool) shows its reason instead, and the key
+    /// only gives feedback. Put it on the PlayerCapsule.
     /// </summary>
     public class PlayerInteractor : MonoBehaviour
     {
@@ -22,6 +24,7 @@ namespace Starfall.Interaction
             "Interact", InputActionType.Button, "<Keyboard>/e");
 
         private IInteractable current;
+        private IBlockedInteractable blocked;
 
         private void Awake()
         {
@@ -38,46 +41,59 @@ namespace Starfall.Interaction
         private void OnDisable()
         {
             interactAction.Disable();
-            SetCurrent(null);
+            SetCurrent(null, null);
         }
 
         private void Update()
         {
-            SetCurrent(FindTarget());
+            FindTarget(out var usable, out var blockedTarget);
+            SetCurrent(usable, blockedTarget);
 
-            if (current != null && interactAction.WasPressedThisFrame())
-            {
-                current.Interact();
-            }
+            if (!interactAction.WasPressedThisFrame()) return;
+            if (current != null) current.Interact();
+            else if (blocked != null) blocked.InteractBlocked();
         }
 
-        private IInteractable FindTarget()
+        private void FindTarget(out IInteractable usable, out IBlockedInteractable blockedTarget)
         {
-            if (viewOrigin == null) return null;
+            usable = null;
+            blockedTarget = null;
+            if (viewOrigin == null) return;
 
             var ray = new Ray(viewOrigin.position, viewOrigin.forward);
-            if (!Physics.Raycast(ray, out var hit, range, interactableLayers, QueryTriggerInteraction.Ignore))
-            {
-                return null;
-            }
+            if (!Physics.Raycast(ray, out var hit, range, interactableLayers, QueryTriggerInteraction.Ignore)) return;
 
             var interactable = hit.collider.GetComponentInParent<IInteractable>();
-            return interactable != null && interactable.CanInteract ? interactable : null;
+            if (interactable == null) return;
+            if (interactable.CanInteract)
+            {
+                usable = interactable;
+            }
+            else if (interactable is IBlockedInteractable b && !string.IsNullOrEmpty(b.BlockedPrompt))
+            {
+                blockedTarget = b;
+            }
         }
 
-        private void SetCurrent(IInteractable target)
+        private void SetCurrent(IInteractable target, IBlockedInteractable blockedTarget)
         {
             current = target;
+            blocked = blockedTarget;
             if (promptUI == null) return;
 
-            if (current == null)
+            if (current != null)
+            {
+                string key = interactAction.GetBindingDisplayString();
+                promptUI.Show($"[{key}] {current.Prompt}");
+            }
+            else if (blocked != null)
+            {
+                promptUI.ShowBlocked(blocked.BlockedPrompt);
+            }
+            else
             {
                 promptUI.Hide();
-                return;
             }
-
-            string key = interactAction.GetBindingDisplayString();
-            promptUI.Show($"[{key}] {current.Prompt}");
         }
     }
 }

@@ -24,6 +24,8 @@ namespace Starfall.Combat
         [Tooltip("Health restored to the player after each cleared wave.")]
         [SerializeField] private float healOnWaveCleared = 30f;
         [SerializeField] private string playerTag = "Player";
+        [Tooltip("Second line of the AREA SECURE banner when every wave is cleared.")]
+        [SerializeField] private string clearedMessage = "The exit door is open";
 
         public UnityEvent OnAllWavesCleared = new UnityEvent();
 
@@ -36,6 +38,7 @@ namespace Starfall.Combat
         public bool IsCleared { get; private set; }
         public int AliveCount { get; private set; }
         public int WaveCount => waveSizes.Length;
+        public string ClearedMessage => clearedMessage;
 
         private Health player;
 

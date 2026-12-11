@@ -1,5 +1,7 @@
+using Starfall.Combat;
 using Starfall.Devices;
 using Starfall.Interaction;
+using Starfall.Items;
 using Starfall.Questions;
 using Starfall.Settings;
 using Starfall.UI;
@@ -25,6 +27,7 @@ namespace Starfall.EditorTools
         private const string PLAYER_PREFAB = "NestedParent_Unpack";
         private const float DOOR_WIDTH_SCALE = 0.6f; // kit door is 10 m wide; 0.6 fits one 6 m wall segment
         private const float KIT_DOOR_WIDTH = 10f;
+        private const float VIEW_MODEL_NEAR_CLIP = 0.05f;
 
         public static readonly Color EMERGENCY_RED = new Color(1f, 0.12f, 0.08f);
         public static readonly Color PANEL_CYAN = new Color(0.2f, 0.85f, 1f);
@@ -108,6 +111,7 @@ namespace Starfall.EditorTools
             SetFields(followCamera, so => so.FindProperty("Target.TrackingTarget").objectReferenceValue = cameraRoot);
 
             capsule.AddComponent<MouseSensitivityApplier>();
+            capsule.AddComponent<PlayerInventory>();
             var playerLock = capsule.AddComponent<PlayerControlLock>();
             var interactor = capsule.AddComponent<PlayerInteractor>();
             var viewOrigin = camera.transform;
@@ -119,6 +123,37 @@ namespace Starfall.EditorTools
             SetFields(hud.GetComponentInChildren<QuestionPanel>(true),
                 so => so.FindProperty("playerLock").objectReferenceValue = playerLock);
             return capsule;
+        }
+
+        /// <summary>
+        /// Health, hurt sound, death handling and the first person blaster for a combat scene. With
+        /// startEquipped the blaster is in hand from the first frame (scenes after Transit).
+        /// </summary>
+        public static Weapon AddCombatPlayer(GameObject capsule, Camera camera, float maxHealth, bool startEquipped)
+        {
+            var health = capsule.AddComponent<Health>();
+            SetFields(health, so => so.FindProperty("maxHealth").floatValue = maxHealth);
+
+            var hurtSource = capsule.AddComponent<AudioSource>();
+            hurtSource.playOnAwake = false;
+            hurtSource.spatialBlend = 0f;
+            hurtSource.volume = 0.8f;
+            var death = capsule.AddComponent<PlayerDeath>();
+            SetFields(death, so => so.FindProperty("hurtSource").objectReferenceValue = hurtSource);
+
+            // The view model sits closer than the default 0.2 m near plane; Cinemachine owns the lens.
+            var followCamera = capsule.transform.parent.Find("PlayerFollowCamera").GetComponent("CinemachineCamera");
+            SetFields(followCamera, so => so.FindProperty("Lens.NearClipPlane").floatValue = VIEW_MODEL_NEAR_CLIP);
+
+            var weapon = CombatAssetBuilder.CreateWeapon(camera);
+            if (startEquipped)
+            {
+                SetFields(weapon, so => so.FindProperty("startEquipped").boolValue = true);
+                weapon.gameObject.SetActive(true);
+            }
+            SetFields(capsule.GetComponent<PlayerControlLock>(),
+                so => SetObjectArray(so.FindProperty("alsoDisable"), new Object[] { weapon }));
+            return weapon;
         }
 
         public static void ApplyRenderSettings()

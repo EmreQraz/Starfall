@@ -26,18 +26,21 @@ programming questions at broken devices. Each level teaches a few basic coding c
 ```
 Assets/Starfall/
   Scripts/
-    Interaction/  IInteractable, PlayerInteractor, PlayerControlLock
+    Interaction/  IInteractable, IBlockedInteractable, PlayerInteractor, PlayerControlLock
+    Items/        ItemData (ScriptableObject), PlayerInventory, ItemPickup
     Questions/    QuestionData (ScriptableObject)
     Devices/      RepairableDevice, Door, FlickeringLight, SparkEmitter
     Combat/       Health, Weapon, WeaponPickup, AlienEnemy, AlienAnimator, WaveSpawner, PlayerDeath, ProceduralSfx
-    Level/        LevelManager, LevelExitTrigger
+    Level/        LevelManager, LevelExitTrigger, ObjectiveTracker
     Settings/     GameSettings, MusicTrack, SfxVolumeApplier, MouseSensitivityApplier
     UI/           QuestionPanel, InteractionPromptUI, ScreenFader, MainMenu, SettingsPanel,
-                  IntroSlideshow, KenBurns, BlinkingGraphic, CombatHud, PauseMenu
+                  IntroSlideshow, KenBurns, BlinkingGraphic, CombatHud, PauseMenu, HudBanner, ObjectiveListUI
     Editor/       Scene/prefab builders + UiBuildUtils, SceneBuildUtils, StationBuildUtils
   Data/Questions/ L1_D1_Q1_IfElse, L1_D1_Q2_And, L1_D2_Q3_Assignment, L1_D2_Q4_Float,
                   TR_D1_Q1_Equality, TR_D1_Q2_WhileLoop
+  Data/Items/     Item_Hammer, Item_Wrench, Item_FuelCell (created by ItemAssetBuilder)
   Scenes/         MainMenu, Intro, Level1, Transit (+ Transit_NavMesh.asset), Level2 (placeholder)
+  Scenes/Sandbox/ Sandbox_Items (test room for the item systems, not in Build Settings)
   Prefabs/UI/     StarfallHUD.prefab
   Prefabs/Combat/ Alien.prefab
   Art/Space/      Blender-made planet, moon, station, asteroids (SM_*.fbx, T_*.png, materials)
@@ -45,6 +48,7 @@ Assets/Starfall/
   Art/Intro/      Intro_01..06.png (Higgsfield, 16:9)
   Art/UI/         T_ShadeGradient.png
   Art/FX/         M_Sparks, M_Smoke
+  Art/Items/      placeholder item materials (the item visuals are primitives for now)
   Settings/       Level1_PostFX.asset (bloom, ACES, vignette)
 ArtSource/StarfallSpace.blend   source for the space models
 ArtSource/StarfallCombat.blend  source for the alien and the blaster
@@ -73,6 +77,25 @@ Scene changes always go through `ScreenFader.LoadScene(name)`, which fades both 
   and calls `Interact()` on E (an `InputAction`, default `<Keyboard>/e`).
 - `PlayerControlLock`: `Lock()` disables movement/look and the interactor and frees the cursor.
   `Unlock()` restores them. It is used while a UI panel is open.
+- `IBlockedInteractable` (optional): while `CanInteract` is false and `BlockedPrompt` is set, the interactor shows
+  that text in orange without the key hint (e.g. "Requires Wrench"), and E calls `InteractBlocked()` (feedback only).
+
+### Items and objectives
+- `ItemData` (menu *Create → Starfall/Item*): display name, pickup hint, color. `PlayerInventory` on the
+  PlayerCapsule (added by `StationBuildUtils.BuildPlayer`): `Add` / `Has` / `Remove`, `Changed` event.
+- `ItemPickup` (IInteractable): hovers, bobs, turns and pulses its glow while at rest (the whole pickup rises, so
+  the collider follows). `Drop()` throws a hidden pickup out with physics; with `hoverAfterLanding` it stands up
+  and rises into a hover after landing. Picking it up adds the item, plays a chime and shows "ACQUIRED: …".
+  `WeaponPickup` is a subclass that equips the blaster instead.
+- `RepairableDevice.requiredItem` (+ `consumeItem`, `missingItemHint`): without the item the device is blocked
+  ("Requires Hammer", denied buzz and a banner with the hint); the item is removed when the device is repaired.
+- `ObjectiveTracker`: designer-authored objectives (`id`, text, `activeAtStart`, `then` = ids revealed on
+  completion). UnityEvents call `Complete(id)` / `Activate(id)` (`UnityEventTools.AddStringPersistentListener`).
+  Completing one shows "OBJECTIVE COMPLETE" with a chime.
+- HUD (`GuidanceHud` in StarfallHUD): `HudBanner` (top center, queued messages, `HudBanner.Show(text, sound)`,
+  also used by CombatHud) and `ObjectiveListUI` (top right: active objectives, completed ones struck through,
+  "CARRYING: …"). Hidden in scenes without an ObjectiveTracker.
+- `ItemAssetBuilder` creates the item assets and builds pickups (`CreatePickup(kind, parent, pos, rot, droppable)`).
 
 ### Questions
 - `QuestionData` (menu *Create → Starfall/Question*): question text, 4 options, correct index and
@@ -127,7 +150,8 @@ Scene changes always go through `ScreenFader.LoadScene(name)`, which fades both 
 - **Waves**: `WaveSpawner` spawns 3 / 5 / 7 aliens. The next wave starts when the current one is dead, and
   each cleared wave heals the player by 30. `LevelManager.waveSpawners` keeps the exit closed until the waves
   are cleared; `activateOnComplete` turns on the exit lights.
-- **Player**: `Health` (100) + `PlayerDeath` on the PlayerCapsule. At 0 HP the death screen shows and the
+- **Player**: `StationBuildUtils.AddCombatPlayer` adds `Health` (100) + `PlayerDeath` on the PlayerCapsule and the
+  blaster (`startEquipped` makes it ready from the first frame, for scenes after Transit). At 0 HP the death screen shows and the
   scene restarts. `PlayerControlLock.alsoDisable` disables the weapon while a panel is open.
 - **Weapon**: hitscan blaster view model under the camera (34 damage, 16 rounds, R to reload, hold left
   click to fire). It has a beam, muzzle flash, impact sparks and a recoil kick. Transit sets the Cinemachine lens near clip to
@@ -173,6 +197,8 @@ The scenes are **generated by code**:
 | Build Combat Assets | `CombatAssetBuilder` (materials, Alien prefab) |
 | Update Combat HUD In Prefab | `StarfallHudBuilder.UpdateCombatHud` |
 | Update Pause Menu In Prefab | `StarfallHudBuilder.UpdatePauseMenu` |
+| Update Guidance HUD In Prefab | `StarfallHudBuilder.UpdateGuidanceHud` |
+| Build Sandbox Items Scene | `SandboxItemsBuilder` (test room, not in Build Settings) |
 
 The Level2 placeholder is built by `PlaceholderSceneBuilder`. The shared station pieces (doors, player rig,
 post-FX) live in `StationBuildUtils`.
@@ -180,6 +206,11 @@ post-FX) live in `StationBuildUtils`.
 ⚠️ **Builders that remap model materials must call `AssetDatabase.SaveAssets()` before `ModelImporter.SaveAndReimport()`.**
 Reimporting reloads the remapped materials from disk, which silently drops any unsaved edits, such as the `_EMISSION` keyword
 (see `CombatAssetBuilder.SetupMaterials`, `SpaceBackdropBuilder.SetupMaterials`).
+
+⚠️ **Builders that set up URP Lit materials must end with `SceneBuildUtils.ValidateLitMaterial`** (URP's own
+`BaseShaderGUI.SetMaterialKeywords`), and emissive materials must use `MaterialGlobalIlluminationFlags.RealtimeEmissive`.
+Otherwise URP re-validates the material later (e.g. when it is selected) and silently changes it: with
+`globalIlluminationFlags = None` it removed `_EMISSION` from the glow materials, and a hand-set `_SrcBlend` was reset.
 
 ⚠️ **Re-running a builder overwrites the scene and discards manual edits made in the Unity editor.**
 Change the builder code instead, or stop using the builder for that scene. `BuildSceneAt` refuses to
@@ -216,9 +247,10 @@ run if the open scene has unsaved changes.
 - If frames stop advancing in Play Mode (`Time.frameCount` stays the same), the Unity window is probably in the
   background. Bring the Game view to the front, or step physics manually with `Physics.Simulate`. From a shell,
   `SetForegroundWindow` on the Unity process (user32, with an Alt key tap first) brings it forward.
-- Virtual keyboard presses queued while the Unity window is in the background can be processed in an editor update.
-  The action then never sees the release and stays "pressed", and the next press of that key is not detected. Verify
-  the first press with the virtual keyboard and test the remaining branches with direct calls.
+- Virtual keyboard presses only reach the game while the Game view has focus (`Application.isFocused`). When it
+  does not (common when Unity is driven from outside), the events are dropped or half-processed (an action can
+  stay "pressed"). `SetForegroundWindow` and `EditorWindow.Focus()` did not restore it. Check `Application.isFocused`
+  first; if it is false, test the logic with direct calls (e.g. the interactor's current target's `Interact()`).
 - Videos: run the game with `Time.captureFramerate = 30`, capture each frame with `ScreenCapture.CaptureScreenshot`
   (with the Game view set to a fixed 1280x720) and encode the frames with ffmpeg (it is installed through winget).
   Unity Recorder is not installed.
@@ -237,3 +269,5 @@ run if the open scene has unsaved changes.
 - The blaster view model was tuned in a small Game view; check it at 1080p.
 - Level 2 is a placeholder.
 - Transit logs URP "too many additional punctual lights shadows" warnings (too many shadowed point lights).
+- The item pickups (hammer, wrench, fuel cell) are primitive placeholders; real models are planned in Blender.
+

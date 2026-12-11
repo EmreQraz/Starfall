@@ -37,7 +37,6 @@ namespace Starfall.EditorTools
         private const float CONSOLE_DEPTH = 1.5f;     // Wall_Console_01_* thickness
         private const float LEVEL_MUSIC_VOLUME = 0.35f;
         private const float PLAYER_HEALTH = 100f;
-        private const float VIEW_MODEL_NEAR_CLIP = 0.05f;
         private static readonly int[] WINDOW_SEGMENTS = { 1, 4 };
 
         private static float CorridorEndX => CORRIDOR_START_X + CORRIDOR_SEGMENTS * SEGMENT;
@@ -68,7 +67,7 @@ namespace Starfall.EditorTools
 
             var hud = InstantiateHud();
             var capsule = BuildPlayer(hud, new Vector3(13f, 0.1f, 9f), 270f, out var camera);
-            var weapon = BuildCombatPlayer(capsule, camera);
+            var weapon = AddCombatPlayer(capsule, camera, PLAYER_HEALTH, startEquipped: false);
 
             var spawner = new GameObject("WaveSpawner").AddComponent<WaveSpawner>();
             SetFields(spawner, so =>
@@ -256,30 +255,6 @@ namespace Starfall.EditorTools
                          && NavMesh.CalculatePath(from.position, to.position, NavMesh.AllAreas, path)
                          && path.status == NavMeshPathStatus.PathComplete;
             if (!found) throw new System.InvalidOperationException("Transit NavMesh: no path from the alien spawns to the armory.");
-        }
-
-        // ---------- Player combat ----------
-
-        private static Weapon BuildCombatPlayer(GameObject capsule, Camera camera)
-        {
-            var health = capsule.AddComponent<Health>();
-            SetFields(health, so => so.FindProperty("maxHealth").floatValue = PLAYER_HEALTH);
-
-            var hurtSource = capsule.AddComponent<AudioSource>();
-            hurtSource.playOnAwake = false;
-            hurtSource.spatialBlend = 0f;
-            hurtSource.volume = 0.8f;
-            var death = capsule.AddComponent<PlayerDeath>();
-            SetFields(death, so => so.FindProperty("hurtSource").objectReferenceValue = hurtSource);
-
-            // The view model sits closer than the default 0.2 m near plane; Cinemachine owns the lens.
-            var followCamera = capsule.transform.parent.Find("PlayerFollowCamera").GetComponent("CinemachineCamera");
-            SetFields(followCamera, so => so.FindProperty("Lens.NearClipPlane").floatValue = VIEW_MODEL_NEAR_CLIP);
-
-            var weapon = CombatAssetBuilder.CreateWeapon(camera);
-            SetFields(capsule.GetComponent<PlayerControlLock>(),
-                so => SetObjectArray(so.FindProperty("alsoDisable"), new Object[] { weapon }));
-            return weapon;
         }
     }
 }

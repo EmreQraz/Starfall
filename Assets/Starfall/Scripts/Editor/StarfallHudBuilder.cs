@@ -25,6 +25,7 @@ namespace Starfall.EditorTools
         private static readonly Vector2 HEALTH_PANEL_SIZE = new Vector2(460, 96);
         private static readonly Vector2 AMMO_PANEL_SIZE = new Vector2(260, 110);
         private static readonly Vector2 BANNER_SIZE = new Vector2(900, 130);
+        private const float OBJECTIVES_WIDTH = 520f;
         private static readonly Vector2 PAUSE_WINDOW_SIZE = new Vector2(620, 560);
         private static readonly Vector2 PAUSE_BUTTON_SIZE = new Vector2(380, 72);
 
@@ -48,6 +49,7 @@ namespace Starfall.EditorTools
 
                 BuildCrosshair(canvasGo.transform);
                 BuildCombatHud(canvasGo.transform);
+                BuildGuidanceHud(canvasGo.transform);
                 BuildPrompt(canvasGo.transform);
                 BuildQuestionPanel(canvasGo.transform);
                 BuildPauseMenu(canvasGo.transform);
@@ -88,6 +90,112 @@ namespace Starfall.EditorTools
             {
                 PrefabUtility.UnloadPrefabContents(contents);
             }
+        }
+
+        /// <summary>
+        /// Adds (or replaces) the guidance HUD (notification banner, objective list) inside the existing
+        /// prefab without rebuilding the rest. Placed right after the combat HUD.
+        /// </summary>
+        [MenuItem("Starfall/Update Guidance HUD In Prefab")]
+        public static void UpdateGuidanceHud()
+        {
+            var contents = PrefabUtility.LoadPrefabContents(PREFAB_PATH);
+            try
+            {
+                var old = contents.transform.Find("GuidanceHud");
+                if (old != null) Object.DestroyImmediate(old.gameObject);
+
+                BuildGuidanceHud(contents.transform);
+                var combat = contents.transform.Find("CombatHud");
+                int index = combat != null ? combat.GetSiblingIndex() + 1 : 0;
+                contents.transform.Find("GuidanceHud").SetSiblingIndex(index);
+
+                PrefabUtility.SaveAsPrefabAsset(contents, PREFAB_PATH, out bool success);
+                if (!success) throw new System.InvalidOperationException($"Failed to save {PREFAB_PATH}");
+            }
+            finally
+            {
+                PrefabUtility.UnloadPrefabContents(contents);
+            }
+        }
+
+        /// <summary>Notification banner (top center) and objective list with the carried items (top right).</summary>
+        private static void BuildGuidanceHud(Transform parent)
+        {
+            var holder = CreateRect("GuidanceHud", parent);
+            Stretch(holder);
+
+            // Banner
+            var bannerBox = CreateImage("Banner", holder, new Color(NAVY.r, NAVY.g, NAVY.b, 0.85f));
+            bannerBox.raycastTarget = false;
+            bannerBox.rectTransform.anchorMin = bannerBox.rectTransform.anchorMax = new Vector2(0.5f, 1f);
+            bannerBox.rectTransform.pivot = new Vector2(0.5f, 1f);
+            bannerBox.rectTransform.anchoredPosition = new Vector2(0f, -140f);
+            bannerBox.rectTransform.sizeDelta = BANNER_SIZE;
+            AddOutline(bannerBox.gameObject, CYAN);
+            var bannerGroup = bannerBox.gameObject.AddComponent<CanvasGroup>();
+            bannerGroup.blocksRaycasts = false;
+            bannerGroup.interactable = false;
+            var bannerText = CreateText("Text", bannerBox.transform, "ACQUIRED: HAMMER", 40, TEXT, TextAlignmentOptions.Center);
+            bannerText.fontStyle = FontStyles.Bold;
+            bannerText.raycastTarget = false;
+            Stretch(bannerText.rectTransform, 10);
+            var bannerAudio = bannerBox.gameObject.AddComponent<AudioSource>();
+            bannerAudio.playOnAwake = false;
+            bannerAudio.spatialBlend = 0f;
+            bannerAudio.volume = 0.6f;
+            bannerAudio.ignoreListenerPause = false;
+            var banner = bannerBox.gameObject.AddComponent<HudBanner>();
+            SetFields(banner, so =>
+            {
+                so.FindProperty("group").objectReferenceValue = bannerGroup;
+                so.FindProperty("text").objectReferenceValue = bannerText;
+                so.FindProperty("audioSource").objectReferenceValue = bannerAudio;
+            });
+
+            // Objectives: a box that grows with its text.
+            var box = CreateImage("Objectives", holder, PANEL_BG);
+            box.raycastTarget = false;
+            var rect = box.rectTransform;
+            rect.anchorMin = rect.anchorMax = rect.pivot = new Vector2(1f, 1f);
+            rect.anchoredPosition = new Vector2(-40f, -40f);
+            rect.sizeDelta = new Vector2(OBJECTIVES_WIDTH, 0f);
+            AddOutline(box.gameObject, new Color(CYAN.r, CYAN.g, CYAN.b, 0.5f));
+            var layout = box.gameObject.AddComponent<VerticalLayoutGroup>();
+            layout.padding = new RectOffset(20, 20, 14, 16);
+            layout.spacing = 8f;
+            layout.childControlWidth = layout.childControlHeight = true;
+            layout.childForceExpandWidth = true;
+            layout.childForceExpandHeight = false;
+            var fitter = box.gameObject.AddComponent<ContentSizeFitter>();
+            fitter.verticalFit = ContentSizeFitter.FitMode.PreferredSize;
+
+            var header = CreateText("Header", box.transform, "OBJECTIVES", 22, CYAN, TextAlignmentOptions.TopLeft);
+            header.characterSpacing = 6f;
+            header.raycastTarget = false;
+            var list = CreateText("List", box.transform, "> Find the hammer", 26, TEXT, TextAlignmentOptions.TopLeft);
+            list.lineSpacing = 12f;
+            list.raycastTarget = false;
+            var carrying = CreateText("Carrying", box.transform, "CARRYING: HAMMER", 20, ORANGE, TextAlignmentOptions.TopLeft);
+            carrying.characterSpacing = 3f;
+            carrying.raycastTarget = false;
+
+            var flash = CreateImage("Flash", box.transform, new Color(CYAN.r, CYAN.g, CYAN.b, 0.18f));
+            flash.raycastTarget = false;
+            flash.gameObject.AddComponent<LayoutElement>().ignoreLayout = true;
+            Stretch(flash.rectTransform);
+            var flashGroup = flash.gameObject.AddComponent<CanvasGroup>();
+            flashGroup.alpha = 0f;
+            flashGroup.blocksRaycasts = false;
+
+            var ui = holder.gameObject.AddComponent<ObjectiveListUI>();
+            SetFields(ui, so =>
+            {
+                so.FindProperty("root").objectReferenceValue = box.gameObject;
+                so.FindProperty("listText").objectReferenceValue = list;
+                so.FindProperty("carryingText").objectReferenceValue = carrying;
+                so.FindProperty("flash").objectReferenceValue = flashGroup;
+            });
         }
 
         /// <summary>
@@ -226,19 +334,6 @@ namespace Starfall.EditorTools
             ammoText.fontStyle = FontStyles.Bold;
             Stretch(ammoText.rectTransform, 12);
 
-            // Banner
-            var bannerBox = CreateImage("Banner", holder, new Color(NAVY.r, NAVY.g, NAVY.b, 0.85f));
-            bannerBox.rectTransform.anchorMin = bannerBox.rectTransform.anchorMax = new Vector2(0.5f, 1f);
-            bannerBox.rectTransform.pivot = new Vector2(0.5f, 1f);
-            bannerBox.rectTransform.anchoredPosition = new Vector2(0f, -140f);
-            bannerBox.rectTransform.sizeDelta = BANNER_SIZE;
-            AddOutline(bannerBox.gameObject, CYAN);
-            var bannerGroup = bannerBox.gameObject.AddComponent<CanvasGroup>();
-            bannerGroup.blocksRaycasts = false;
-            var bannerText = CreateText("Text", bannerBox.transform, "WAVE 1 / 3", 40, TEXT, TextAlignmentOptions.Center);
-            bannerText.fontStyle = FontStyles.Bold;
-            Stretch(bannerText.rectTransform, 10);
-
             // Death screen
             var death = CreateImage("DeathScreen", holder, new Color(0.15f, 0f, 0f, 0.85f));
             Stretch(death.rectTransform);
@@ -255,8 +350,6 @@ namespace Starfall.EditorTools
                 so.FindProperty("healthText").objectReferenceValue = number;
                 so.FindProperty("ammoRoot").objectReferenceValue = ammoRoot.gameObject;
                 so.FindProperty("ammoText").objectReferenceValue = ammoText;
-                so.FindProperty("banner").objectReferenceValue = bannerGroup;
-                so.FindProperty("bannerText").objectReferenceValue = bannerText;
                 so.FindProperty("damageFlash").objectReferenceValue = flash;
                 so.FindProperty("deathScreen").objectReferenceValue = death.gameObject;
             });

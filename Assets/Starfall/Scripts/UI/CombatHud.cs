@@ -1,4 +1,3 @@
-using System.Collections;
 using Starfall.Combat;
 using TMPro;
 using UnityEngine;
@@ -7,8 +6,8 @@ using UnityEngine.UI;
 namespace Starfall.UI
 {
     /// <summary>
-    /// Health bar, ammo counter, wave announcements, red damage flash and the death screen.
-    /// Lives in the shared HUD prefab and hides itself in scenes where the player has no Health.
+    /// Health bar, ammo counter, wave announcements (through HudBanner), red damage flash and the death
+    /// screen. Lives in the shared HUD prefab and hides itself in scenes where the player has no Health.
     /// </summary>
     public class CombatHud : MonoBehaviour
     {
@@ -16,8 +15,6 @@ namespace Starfall.UI
         private const float MID_HEALTH = 0.6f;
         private const float FLASH_FADE_SPEED = 2.5f;
         private const float MAX_FLASH_ALPHA = 0.45f;
-        private const float BANNER_TIME = 2.2f;
-        private const float BANNER_FADE = 0.4f;
         private const float LOW_PULSE_SPEED = 6f;
 
         [SerializeField] private GameObject healthRoot;
@@ -25,8 +22,6 @@ namespace Starfall.UI
         [SerializeField] private TMP_Text healthText;
         [SerializeField] private GameObject ammoRoot;
         [SerializeField] private TMP_Text ammoText;
-        [SerializeField] private CanvasGroup banner;
-        [SerializeField] private TMP_Text bannerText;
         [SerializeField] private Image damageFlash;
         [SerializeField] private GameObject deathScreen;
         [SerializeField] private string playerTag = "Player";
@@ -38,7 +33,6 @@ namespace Starfall.UI
         private Health player;
         private Weapon weapon;
         private WaveSpawner spawner;
-        private Coroutine bannerRoutine;
 
         private void Awake()
         {
@@ -49,7 +43,6 @@ namespace Starfall.UI
 
             healthRoot.SetActive(player != null);
             ammoRoot.SetActive(false);
-            banner.alpha = 0f;
             deathScreen.SetActive(false);
             SetFlashAlpha(0f);
         }
@@ -140,7 +133,8 @@ namespace Starfall.UI
         private void HandleEquipped()
         {
             ammoRoot.SetActive(true);
-            ShowBanner("BLASTER ONLINE\n<size=60%>Left click: fire   R: reload</size>");
+            // A weapon carried over from an earlier scene comes online quietly.
+            if (!weapon.StartEquipped) ShowBanner("BLASTER ONLINE\n<size=60%>Left click: fire   R: reload</size>");
         }
 
         private void UpdateAmmo(int ammo, int magazine)
@@ -154,39 +148,20 @@ namespace Starfall.UI
             if (isReloading) ammoText.text = "<size=70%>RELOADING...</size>";
         }
 
-        private void HandleWaveStarted(int wave, int total) =>
-            ShowBanner($"<color=#FF5C5C>WARNING</color>\nHOSTILES INCOMING  -  WAVE {wave} / {total}");
+        private void HandleWaveStarted(int wave, int total)
+        {
+            string count = total > 1 ? $"  -  WAVE {wave} / {total}" : "";
+            ShowBanner($"<color=#FF5C5C>WARNING</color>\nHOSTILES INCOMING{count}");
+        }
 
         private void HandleWaveCleared(int wave, int total)
         {
             if (wave < total) ShowBanner("WAVE CLEARED\n<size=60%>Med-system: health restored</size>");
         }
 
-        private void HandleAllCleared() => ShowBanner("AREA SECURE\n<size=60%>The exit door is open</size>");
+        private void HandleAllCleared() => ShowBanner($"AREA SECURE\n<size=60%>{spawner.ClearedMessage}</size>");
 
-        private void ShowBanner(string message)
-        {
-            if (bannerRoutine != null) StopCoroutine(bannerRoutine);
-            bannerRoutine = StartCoroutine(BannerRoutine(message));
-        }
-
-        private IEnumerator BannerRoutine(string message)
-        {
-            bannerText.text = message;
-            yield return FadeBanner(1f);
-            yield return new WaitForSeconds(BANNER_TIME);
-            yield return FadeBanner(0f);
-            bannerRoutine = null;
-        }
-
-        private IEnumerator FadeBanner(float target)
-        {
-            while (!Mathf.Approximately(banner.alpha, target))
-            {
-                banner.alpha = Mathf.MoveTowards(banner.alpha, target, Time.deltaTime / BANNER_FADE);
-                yield return null;
-            }
-        }
+        private static void ShowBanner(string message) => HudBanner.Show(message);
 
         private void SetFlashAlpha(float alpha)
         {

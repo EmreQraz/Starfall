@@ -7,7 +7,8 @@ namespace Starfall.Combat
 {
     /// <summary>
     /// First person blaster. Put it on the weapon view model under the camera; the GameObject starts
-    /// inactive and Equip() hands it to the player. Hitscan: a ray from the camera damages the first
+    /// inactive and Equip() hands it to the player. With startEquipped (later levels) the GameObject
+    /// starts active and the weapon is ready from the first frame. Hitscan: a ray from the camera damages the first
     /// Health it hits, and a short beam is drawn from the muzzle to the hit point.
     /// </summary>
     public class Weapon : MonoBehaviour
@@ -20,6 +21,9 @@ namespace Starfall.Combat
         private const float EQUIP_TIME = 0.45f;
         private const float BEAM_TIME = 0.05f;
         private const int IMPACT_PARTICLES = 14;
+
+        [Tooltip("Ready from the start (the GameObject must start active). Used after the blaster was picked up in Transit.")]
+        [SerializeField] private bool startEquipped;
 
         [Header("Shooting")]
         [SerializeField] private Transform viewOrigin;
@@ -58,6 +62,7 @@ namespace Starfall.Combat
         public int MagazineSize => magazineSize;
         public bool IsReloading { get; private set; }
         public bool IsEquipped { get; private set; }
+        public bool StartEquipped => startEquipped;
 
         private Vector3 restPosition;
         private Quaternion restRotation;
@@ -81,6 +86,15 @@ namespace Starfall.Combat
             }
             if (beam != null) beam.enabled = false;
             if (impact != null) impact.transform.SetParent(null, true);   // impacts live in world space
+            if (startEquipped) IsEquipped = true;
+        }
+
+        private void Start()
+        {
+            // Listeners (the HUD) subscribe in their OnEnable, which has run for every object by now.
+            if (!startEquipped) return;
+            Equipped?.Invoke();
+            AmmoChanged?.Invoke(Ammo, magazineSize);
         }
 
         private void OnEnable()
