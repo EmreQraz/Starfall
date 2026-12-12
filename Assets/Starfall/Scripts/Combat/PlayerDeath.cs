@@ -1,5 +1,6 @@
 using System.Collections;
 using Starfall.Interaction;
+using Starfall.Level;
 using Starfall.UI;
 using UnityEngine;
 using UnityEngine.SceneManagement;
@@ -8,7 +9,8 @@ namespace Starfall.Combat
 {
     /// <summary>
     /// Plays the hurt sound when the player is hit. On death it freezes the controls and,
-    /// after a pause for the death screen, reloads the current scene. Put it on the PlayerCapsule.
+    /// after a pause for the death screen, reloads the current scene, or respawns the player at the last
+    /// checkpoint if the capsule has a PlayerRespawn. Put it on the PlayerCapsule.
     /// </summary>
     [RequireComponent(typeof(Health))]
     public class PlayerDeath : MonoBehaviour
@@ -20,11 +22,13 @@ namespace Starfall.Combat
         [SerializeField] private AudioSource hurtSource;
 
         private Health health;
+        private PlayerRespawn respawn;
 
         private void Awake()
         {
             health = GetComponent<Health>();
             if (playerLock == null) playerLock = GetComponent<PlayerControlLock>();
+            respawn = GetComponent<PlayerRespawn>();
         }
 
         private void OnEnable()
@@ -53,7 +57,8 @@ namespace Starfall.Combat
         private IEnumerator RestartAfterDelay()
         {
             yield return new WaitForSeconds(restartDelay);
-            ScreenFader.LoadScene(SceneManager.GetActiveScene().name);
+            if (respawn != null && respawn.enabled) respawn.RespawnAfterDeath();
+            else ScreenFader.LoadScene(SceneManager.GetActiveScene().name);
         }
     }
 }

@@ -17,6 +17,8 @@ namespace Starfall.Combat
         public event Action Died;
         /// <summary>Fired on every change with (current, max).</summary>
         public event Action<float, float> Changed;
+        /// <summary>Fired when a dead player is brought back (see PlayerRespawn).</summary>
+        public event Action Revived;
 
         public float Current { get; private set; }
         public float Max => maxHealth;
@@ -35,6 +37,15 @@ namespace Starfall.Combat
             Changed?.Invoke(Current, maxHealth);
             Damaged?.Invoke(amount, hitPoint);
             if (IsDead) Died?.Invoke();
+        }
+
+        /// <summary>Back to full health, also from 0 (used by checkpoint respawns).</summary>
+        public void Revive()
+        {
+            bool wasDead = IsDead;
+            Current = maxHealth;
+            Changed?.Invoke(Current, maxHealth);
+            if (wasDead) Revived?.Invoke();
         }
 
         public void Heal(float amount)

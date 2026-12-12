@@ -1,4 +1,5 @@
 using Starfall.Combat;
+using Starfall.Level;
 using TMPro;
 using UnityEngine;
 using UnityEngine.UI;
@@ -16,6 +17,8 @@ namespace Starfall.UI
         private const float FLASH_FADE_SPEED = 2.5f;
         private const float MAX_FLASH_ALPHA = 0.45f;
         private const float LOW_PULSE_SPEED = 6f;
+        private const string RESTART_HINT = "Restarting sector...";
+        private const string CHECKPOINT_HINT = "Returning to the last checkpoint...";
 
         [SerializeField] private GameObject healthRoot;
         [SerializeField] private Image healthFill;
@@ -41,6 +44,15 @@ namespace Starfall.UI
             weapon = FindAnyObjectByType<Weapon>(FindObjectsInactive.Include);
             spawner = FindAnyObjectByType<WaveSpawner>();
 
+            // With checkpoint respawns the level does not restart; say so on the death screen.
+            if (player != null && player.GetComponent<PlayerRespawn>() != null)
+            {
+                foreach (var text in deathScreen.GetComponentsInChildren<TMP_Text>(true))
+                {
+                    if (text.text.Contains(RESTART_HINT)) text.text = text.text.Replace(RESTART_HINT, CHECKPOINT_HINT);
+                }
+            }
+
             healthRoot.SetActive(player != null);
             ammoRoot.SetActive(false);
             deathScreen.SetActive(false);
@@ -54,6 +66,7 @@ namespace Starfall.UI
                 player.Changed += UpdateHealth;
                 player.Damaged += HandleDamaged;
                 player.Died += HandleDied;
+                player.Revived += HandleRevived;
             }
             if (weapon != null)
             {
@@ -76,6 +89,7 @@ namespace Starfall.UI
                 player.Changed -= UpdateHealth;
                 player.Damaged -= HandleDamaged;
                 player.Died -= HandleDied;
+                player.Revived -= HandleRevived;
             }
             if (weapon != null)
             {
@@ -128,6 +142,13 @@ namespace Starfall.UI
         {
             ammoRoot.SetActive(false);
             deathScreen.SetActive(true);
+        }
+
+        private void HandleRevived()
+        {
+            deathScreen.SetActive(false);
+            SetFlashAlpha(0f);
+            if (weapon != null && weapon.IsEquipped) ammoRoot.SetActive(true);
         }
 
         private void HandleEquipped()

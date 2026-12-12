@@ -91,6 +91,9 @@ namespace Starfall.Level
                 ProceduralSfx.ObjectiveComplete);
         }
 
+        /// <summary>Shows a banner with the objective chime (for UnityEvents, e.g. "ENGINE ONLINE").</summary>
+        public void Announce(string message) => HudBanner.Show(message, ProceduralSfx.ObjectiveComplete);
+
         private Objective Find(string id)
         {
             var objective = objectives.Find(o => o.id == id);

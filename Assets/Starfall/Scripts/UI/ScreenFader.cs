@@ -1,3 +1,4 @@
+using System;
 using System.Collections;
 using Starfall.Settings;
 using UnityEngine;
@@ -53,6 +54,35 @@ namespace Starfall.UI
                 return;
             }
             if (!instance.isLoading) instance.StartCoroutine(instance.FadeOutAndLoad(sceneName));
+        }
+
+        /// <summary>
+        /// Fades to black, runs atBlack (e.g. a teleport), holds, then fades back in. Without a fader in the
+        /// scene atBlack runs at once. Ignored while a scene change is fading out.
+        /// </summary>
+        public static void FadeThrough(Action atBlack, float fadeOut = 0.45f, float hold = 0.35f, float fadeIn = 0.7f)
+        {
+            if (instance == null)
+            {
+                atBlack?.Invoke();
+                return;
+            }
+            if (!instance.isLoading) instance.StartCoroutine(instance.FadeThroughRoutine(atBlack, fadeOut, hold, fadeIn));
+        }
+
+        /// <summary>Fades the picture (and sound) to black and leaves it there, e.g. before a scene change.</summary>
+        public static Coroutine FadeToBlack(float duration)
+        {
+            if (instance == null) return null;
+            return instance.StartCoroutine(instance.Fade(instance.group.alpha, 1f, duration));
+        }
+
+        private IEnumerator FadeThroughRoutine(Action atBlack, float fadeOut, float hold, float fadeIn)
+        {
+            yield return Fade(group.alpha, 1f, fadeOut);
+            atBlack?.Invoke();
+            for (float t = 0f; t < hold; t += Time.unscaledDeltaTime) yield return null;
+            if (!isLoading) yield return Fade(1f, 0f, fadeIn);
         }
 
         private IEnumerator FadeOutAndLoad(string sceneName)
