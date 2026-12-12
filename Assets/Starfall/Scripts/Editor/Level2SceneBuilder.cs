@@ -669,9 +669,11 @@ namespace Starfall.EditorTools
 
             // Moving platforms: one shuttles along the course, the last one slides sideways in front of the ledge.
             var shuttle = BuildPlatform("MovingPlatform_1", parent, new Vector3(67.75f, 0.9f, 15f), new Vector2(2.5f, 2.5f), metal, edge, hazard);
-            AddMover(shuttle, new Vector3(67.75f, 0.9f, 15f), new Vector3(71.25f, 0.9f, 15f), 2.4f, 1.2f, 0f);
+            AddMover(shuttle, new Vector3(67.75f, 0.9f, 15f), new Vector3(71.25f, 0.9f, 15f),
+                Level2Tuning.SHUTTLE_PLATFORM_TRAVEL, Level2Tuning.SHUTTLE_PLATFORM_PAUSE, 0f);
             var slider = BuildPlatform("MovingPlatform_2", parent, new Vector3(78.75f, 0f, 13f), new Vector2(2.5f, 2.5f), metal, edge, hazard);
-            AddMover(slider, new Vector3(78.75f, 0f, 13f), new Vector3(78.75f, 0f, 19f), 2.8f, 1.3f, 0.35f);
+            AddMover(slider, new Vector3(78.75f, 0f, 13f), new Vector3(78.75f, 0f, 19f),
+                Level2Tuning.SLIDER_PLATFORM_TRAVEL, Level2Tuning.SLIDER_PLATFORM_PAUSE, Level2Tuning.SLIDER_PLATFORM_PHASE);
 
             foreach (var (x, z) in new[] { (51f, 15f), (60f, 15f), (69.5f, 15f), (78f, 15f) })
             {
@@ -761,21 +763,22 @@ namespace Starfall.EditorTools
             var frameMat = Level2AssetBuilder.Lit("M_PanelDark", new Color(0.07f, 0.075f, 0.085f), 0.45f, 0.6f);
 
             // Row 1: a single floor vent in the middle; walk around it.
-            vents.Add(FloorVent(parent, new Vector3(15f, 0f, -10f), 2.0f, 0f, grateMat, frameMat));
+            vents.Add(FloorVent(parent, new Vector3(15f, 0f, -10f), Level2Tuning.VENT_ROW1_IDLE, 0f, grateMat, frameMat));
             // Row 2: a jet across the corridor from the west wall.
-            vents.Add(WallVent(parent, new Vector3(ROOM3_WEST, 0f, -16f), Vector3.right, 2.2f, 0f, grateMat, frameMat));
+            vents.Add(WallVent(parent, new Vector3(ROOM3_WEST, 0f, -16f), Vector3.right, Level2Tuning.VENT_ROW2_IDLE, 0f, grateMat, frameMat));
             // Row 3: three floor vents covering the width, firing in turn.
             for (int i = 0; i < 3; i++)
             {
-                vents.Add(FloorVent(parent, new Vector3(12.65f + i * 2.35f, 0f, -22f), 1.8f, i / 3f, grateMat, frameMat));
+                vents.Add(FloorVent(parent, new Vector3(12.65f + i * 2.35f, 0f, -22f), Level2Tuning.VENT_ROW3_IDLE, i / 3f, grateMat, frameMat));
             }
             // Row 4: two wall jets from opposite walls, alternating.
-            vents.Add(WallVent(parent, new Vector3(ROOM3_WEST, 0f, -27.3f), Vector3.right, 1.6f, 0f, grateMat, frameMat));
-            vents.Add(WallVent(parent, new Vector3(ROOM3_EAST, 0f, -29f), Vector3.left, 1.6f, 0.5f, grateMat, frameMat));
+            vents.Add(WallVent(parent, new Vector3(ROOM3_WEST, 0f, -27.3f), Vector3.right, Level2Tuning.VENT_ROW4_IDLE, 0f, grateMat, frameMat));
+            vents.Add(WallVent(parent, new Vector3(ROOM3_EAST, 0f, -29f), Vector3.left, Level2Tuning.VENT_ROW4_IDLE, 0.5f, grateMat, frameMat));
             // Row 5: a curtain of floor vents firing together; wait for the gap.
             for (int i = 0; i < 3; i++)
             {
-                vents.Add(FloorVent(parent, new Vector3(12.65f + i * 2.35f, 0f, -35f), 2.4f, 0.5f, grateMat, frameMat, burst: 1.3f));
+                vents.Add(FloorVent(parent, new Vector3(12.65f + i * 2.35f, 0f, -35f), Level2Tuning.VENT_ROW5_IDLE, 0.5f, grateMat, frameMat,
+                    burst: Level2Tuning.VENT_ROW5_BURST));
             }
 
             var entry = Group("Spawn_Room3Entry", parent);
@@ -791,7 +794,7 @@ namespace Starfall.EditorTools
         }
 
         private static SteamVent FloorVent(Transform parent, Vector3 position, float idle, float phase, Material grateMat, Material frameMat,
-            float burst = 1f)
+            float burst = Level2Tuning.STEAM_BURST)
         {
             var root = Group("FloorVent", parent);
             root.position = position;
@@ -802,7 +805,7 @@ namespace Starfall.EditorTools
                 Block(PrimitiveType.Cube, root, new Vector3(i * 0.26f, 0.032f, 0f), new Vector3(0.06f, 0.01f, 1.3f), frameMat);   // grate bars
             }
             var vent = AddVent(root, Vector3.up, new Vector3(0f, 1.6f, 0f), new Vector3(2.4f, 3.2f, 1.8f), grate,
-                BACK_TO_ENTRY * 5f + Vector3.up * 3f, idle, phase, burst, jetSpeed: new Vector2(7f, 10f), jetRadius: 0.55f);
+                BACK_TO_ENTRY * Level2Tuning.FLOOR_VENT_PUSH + Vector3.up * 3f, idle, phase, burst, jetSpeed: new Vector2(7f, 10f), jetRadius: 0.55f);
             return vent;
         }
 
@@ -819,7 +822,7 @@ namespace Starfall.EditorTools
             }
             float width = ROOM3_EAST - ROOM3_WEST;
             var vent = AddVent(root, Vector3.forward, new Vector3(0f, 0f, width / 2f), new Vector3(1.5f, 1.6f, width), grate,
-                direction * 5f + BACK_TO_ENTRY * 3f + Vector3.up * 1.5f, idle, phase, 1f, jetSpeed: new Vector2(11f, 14f), jetRadius: 0.4f);
+                direction * Level2Tuning.WALL_JET_PUSH + BACK_TO_ENTRY * 3f + Vector3.up * 1.5f, idle, phase, Level2Tuning.STEAM_BURST, jetSpeed: new Vector2(11f, 14f), jetRadius: 0.4f);
             return vent;
         }
 
@@ -896,6 +899,7 @@ namespace Starfall.EditorTools
             SetFields(vent, so =>
             {
                 so.FindProperty("idleTime").floatValue = idle;
+                so.FindProperty("warningTime").floatValue = Level2Tuning.STEAM_WARNING;
                 so.FindProperty("burstTime").floatValue = burst;
                 so.FindProperty("phase").floatValue = phase;
                 so.FindProperty("damage").floatValue = Level2Tuning.STEAM_DAMAGE;
@@ -1213,7 +1217,7 @@ namespace Starfall.EditorTools
             clip.duration = duration;
             clip.easeInDuration = easeIn;
             var shot = (CinemachineShot)clip.asset;
-            shot.VirtualCamera.exposedName = GUID.Generate().ToString();
+            shot.VirtualCamera.exposedName = "Shot_" + cam.name;   // stable names keep the Timeline asset diff-free between rebuilds
             director.SetReferenceValue(shot.VirtualCamera.exposedName, cam);
         }
 

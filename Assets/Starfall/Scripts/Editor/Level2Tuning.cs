@@ -26,9 +26,28 @@ namespace Starfall.EditorTools
         public const float ROOM1_SPAWN_INTERVAL = 1.6f;
         public const float ROOM1_HEAL_ON_CLEAR = 30f;
 
+        // ---- Parkour (ROOM 2) ----
+        // Platform positions and gaps (1.5-2.5 m) are geometry and live in Level2SceneBuilder.BuildRoom2Course.
+        // Walking jump reaches ~3.2 m, sprint jump ~4.8 m (Starter Assets defaults).
+        public const float SHUTTLE_PLATFORM_TRAVEL = 2.4f;   // the platform moving along the course
+        public const float SHUTTLE_PLATFORM_PAUSE = 1.2f;
+        public const float SLIDER_PLATFORM_TRAVEL = 2.8f;    // the last platform sliding sideways
+        public const float SLIDER_PLATFORM_PAUSE = 1.3f;
+        public const float SLIDER_PLATFORM_PHASE = 0.35f;
+
         // ---- Steam vents (ROOM 3) ----
         // 15 damage per hit: a careless run through all five rows costs most of the player's health.
-        // Per-vent timing (idle / phase) is laid out row by row in Level2SceneBuilder.BuildRoom3Vents.
+        // Each vent cycles idle -> warning -> burst. Idle times per row, easy to hard.
         public const float STEAM_DAMAGE = 15f;
+        public const float STEAM_WARNING = 0.5f;
+        public const float STEAM_BURST = 1f;
+        public const float VENT_ROW1_IDLE = 2.0f;      // single floor vent
+        public const float VENT_ROW2_IDLE = 2.2f;      // wall jet
+        public const float VENT_ROW3_IDLE = 1.8f;      // three floor vents firing in turn
+        public const float VENT_ROW4_IDLE = 1.6f;      // two alternating wall jets
+        public const float VENT_ROW5_IDLE = 2.4f;      // full-width curtain
+        public const float VENT_ROW5_BURST = 1.3f;
+        public const float FLOOR_VENT_PUSH = 5f;       // knockback back towards the entry (m/s)
+        public const float WALL_JET_PUSH = 5f;         // knockback across the corridor (m/s)
     }
 }
