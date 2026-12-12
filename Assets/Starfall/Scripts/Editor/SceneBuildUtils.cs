@@ -194,7 +194,7 @@ namespace Starfall.EditorTools
                 MenuSceneBuilder.INTRO_PATH,
                 Level1SceneBuilder.SCENE_PATH,
                 TransitSceneBuilder.SCENE_PATH,
-                PlaceholderSceneBuilder.LEVEL2_PATH,
+                Level2SceneBuilder.SCENE_PATH,
             }.Where(p => AssetDatabase.LoadAssetAtPath<SceneAsset>(p) != null).ToArray();
 
             var others = EditorBuildSettings.scenes.Where(s => !ordered.Contains(s.path));

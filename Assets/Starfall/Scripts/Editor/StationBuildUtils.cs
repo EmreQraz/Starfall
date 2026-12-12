@@ -56,11 +56,35 @@ namespace Starfall.EditorTools
         /// Kit sliding door (two half arches + two leaves), scaled to fill a 6 m opening that runs from
         /// openingTopZ - 6 to openingTopZ in a wall whose inner face is at x = wallX.
         /// </summary>
-        public static Door BuildDoor(string name, Transform parent, float wallX, float openingTopZ)
+        public static Door BuildDoor(string name, Transform parent, float wallX, float openingTopZ) =>
+            BuildDoor(name, parent, new Vector3(wallX, 0f, openingTopZ), 0f);
+
+        /// <summary>
+        /// Door in a wall of a 6 m grid room (see BuildRoom) opening the given wall cell. The frame sits in
+        /// the wall's thickness, on the outer side of its inner face.
+        /// </summary>
+        public static Door BuildDoor(string name, Transform parent, RoomRect room, Side side, int cell, float floorY = 0f)
+        {
+            var (start, _) = room.CellSpan(side, cell);
+            float inner = room.InnerFace(side);
+            switch (side)
+            {
+                case Side.East: return BuildDoor(name, parent, new Vector3(inner, floorY, start + SEGMENT), 0f);
+                case Side.West: return BuildDoor(name, parent, new Vector3(inner, floorY, start), 180f);
+                case Side.North: return BuildDoor(name, parent, new Vector3(start, floorY, inner), 270f);
+                default: return BuildDoor(name, parent, new Vector3(start + SEGMENT, floorY, inner), 90f);
+            }
+        }
+
+        /// <summary>
+        /// The kit door built as for an east wall (pivot = inner face, north end of the opening) and then
+        /// turned by yaw around the pivot: 0 east wall, 180 west, 270 north, 90 south.
+        /// </summary>
+        public static Door BuildDoor(string name, Transform parent, Vector3 pivot, float yaw)
         {
             float width = KIT_DOOR_WIDTH * DOOR_WIDTH_SCALE;
             var root = Group(name, parent);
-            root.position = new Vector3(wallX, 0f, openingTopZ);
+            root.position = pivot;
             var scale = new Vector3(DOOR_WIDTH_SCALE, 1f, 1f);
 
             Place("DoorWay_01_Large", root, root.position, 270f, scale, "Frame_A");
@@ -79,6 +103,8 @@ namespace Starfall.EditorTools
                 leaves.GetArrayElementAtIndex(1).FindPropertyRelative("transform").objectReferenceValue = right.transform;
                 leaves.GetArrayElementAtIndex(1).FindPropertyRelative("openOffset").vector3Value = new Vector3(0f, 0f, -slide);
             });
+            root.rotation = Quaternion.Euler(0f, yaw, 0f);
+            RoomBuildUtils.TameLights(root.gameObject);
             return door;
         }
 

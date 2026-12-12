@@ -1,0 +1,554 @@
+using System.Collections.Generic;
+using System.Linq;
+using Starfall.Devices;
+using Starfall.Items;
+using Starfall.Level;
+using Starfall.Settings;
+using Unity.AI.Navigation;
+using UnityEditor;
+using UnityEditor.Events;
+using UnityEngine;
+using UnityEngine.AI;
+using static Starfall.EditorTools.RoomBuildUtils;
+using static Starfall.EditorTools.SceneBuildUtils;
+using static Starfall.EditorTools.StationBuildUtils;
+
+namespace Starfall.EditorTools
+{
+    /// <summary>
+    /// Builds Assets/Starfall/Scenes/Level2.unity, "Escape Shuttle". Menu: Starfall > Build Level 2 Scene.
+    /// Layout (top view, +X east, +Z north, 6 m grid):
+    /// - Engine bay (hub) x 0..30, z 0..30, 8 m high, with the shuttle's main engine and its 3 faults in the
+    ///   middle. Each fault faces the door of the room that holds its tool.
+    /// - West door -> corridor x -8..-2 -> ROOM 1 x -28..-10, z 6..24 (infected crew, hammer).
+    /// - East door -> corridor x 32..38 -> ROOM 2 x 40..88, z 6..24 (parkour over a pit, wrench).
+    /// - South door (x 12..18) -> ROOM 3, a steam vent corridor z -2..-44 (fuel cell).
+    /// - South door (x 24..30) -> arrival vestibule where the player starts.
+    /// - North door -> the shuttle: boarding corridor z 32..38 -> cockpit x 6..24, z 40..52 with a
+    ///   windshield onto the launch bay (z 52..94) and its hangar doors.
+    /// Repairing all faults opens the COCKPIT door; entering the cockpit ends the level.
+    /// </summary>
+    public static class Level2SceneBuilder
+    {
+        public const string SCENE_PATH = "Assets/Starfall/Scenes/Level2.unity";
+        private const string NAVMESH_PATH = "Assets/Starfall/Scenes/Level2_NavMesh.asset";
+        private const string END_SCENE = "MainMenu";
+
+        private const float LEVEL_MUSIC_VOLUME = 0.32f;
+        private const float PLAYER_HEALTH = 100f;
+        private const float PICKUP_HOVER_Y = 0.9f;
+        private const float SIGN_Y = 5.0f;               // sign centre above the 4 m doors
+        private const float DOOR_SENSOR_DEPTH = 7f;       // auto door trigger reach across the wall
+
+        // Rooms (inner floor rectangles).
+        private static readonly RoomRect HUB = new RoomRect(0f, 0f, 5, 5);
+        private static readonly RoomRect ROOM1 = new RoomRect(-28f, 6f, 3, 3);
+        private static readonly RoomRect ROOM2 = new RoomRect(40f, 6f, 8, 3);
+        private static readonly RoomRect COCKPIT = new RoomRect(6f, 40f, 3, 2);
+        private static readonly RoomRect LAUNCH_BAY = new RoomRect(-6f, 52f, 7, 7);
+        private const int DOOR_CELL = 2;                  // middle cell of the hub walls
+        private const int ARRIVAL_CELL = 4;
+        private const int ROOM3_SEGMENTS = 7;
+        private const float ROOM2_PIT_Y = -8f;
+
+        private static readonly Vector3 ENGINE_POSITION = new Vector3(15f, 0f, 16f);
+
+        private static readonly Color ROOM1_COLOR = new Color(1f, 0.55f, 0.12f);
+        private static readonly Color ROOM2_COLOR = new Color(0.2f, 0.85f, 1f);
+        private static readonly Color ROOM3_COLOR = new Color(0.35f, 1f, 0.45f);
+        private static readonly Color COCKPIT_COLOR = new Color(0.75f, 0.85f, 1f);
+
+        private const string WALL = "Wall_Simple_01_Long";
+        private const string WALL_ALT = "Wall_Simple_02_Long";
+        private const string WALL_UPPER = "Wall_Up_01_Long";
+        private const string WALL_PLAIN = "Wall_Cube_01_Long";
+
+        [MenuItem("Starfall/Build Level 2 Scene")]
+        public static void Build()
+        {
+            Level2AssetBuilder.Build();
+            BuildSceneAt(SCENE_PATH, BuildContents);
+            UpdateBuildSettings();
+        }
+
+        private class Doors
+        {
+            public Door room1, room2, room3, cockpit, arrival;
+        }
+
+        private static void BuildContents()
+        {
+            SpaceBackdropBuilder.SetupMaterials();   // skybox must exist before render settings use it
+            ApplyRenderSettings();
+            var env = Group("Environment");
+
+            var doors = BuildEngineBay(Group("EngineBay", env));
+            var room1 = BuildRoom1(Group("Room1", env));
+            var room2 = BuildRoom2(Group("Room2", env));
+            var room3 = BuildRoom3(Group("Room3", env));
+            BuildArrival(Group("Arrival", env));
+            var shuttle = Group("Shuttle", env);
+            var cockpitTrigger = BuildCockpit(shuttle, out var cockpitLights);
+            BuildLaunchBay(Group("LaunchBay", env));
+
+            // Bake before the player exists so its CharacterController does not cut a hole in the NavMesh.
+            BakeNavMesh(env);
+
+            var hud = InstantiateHud();
+            var capsule = BuildPlayer(hud, new Vector3(27f, 0.1f, -5f), 0f, out var camera);
+            AddCombatPlayer(capsule, camera, PLAYER_HEALTH, startEquipped: true);
+            var spawn = Group("Spawn_EngineBay");
+            spawn.SetPositionAndRotation(new Vector3(22f, 0.1f, 4f), Quaternion.Euler(0f, -20f, 0f));
+            var respawn = capsule.AddComponent<PlayerRespawn>();
+            SetFields(respawn, so => so.FindProperty("startPoint").objectReferenceValue = spawn);
+            AddCheckpoint("Checkpoint_EngineBay", env, HUB.Center(2f), new Vector3(29f, 4f, 29f), spawn);
+
+            var tracker = BuildObjectives();
+            var engine = BuildEngine(env);
+            var faults = BuildFaults(Group("Faults"), engine, tracker);
+
+            var items = Group("Items");
+            AddItem(ItemKind.Hammer, items, room1.Center(PICKUP_HOVER_Y), tracker, "hammer");
+            AddItem(ItemKind.Wrench, items, new Vector3(ROOM2.x0 + 3f, PICKUP_HOVER_Y, ROOM2.Center().z), tracker, "wrench");
+            AddItem(ItemKind.FuelCell, items, room3, tracker, "fuel");
+
+            var manager = new GameObject("LevelManager").AddComponent<LevelManager>();
+            SetFields(manager, so =>
+            {
+                SetObjectArray(so.FindProperty("devices"), faults.Cast<Object>().ToList());
+                so.FindProperty("exitDoor").objectReferenceValue = doors.cockpit;
+                so.FindProperty("nextSceneName").stringValue = END_SCENE;
+                SetObjectArray(so.FindProperty("activateOnComplete"),
+                    EngineOnlineObjects(engine).Concat(cockpitLights).Cast<Object>().ToList());
+            });
+            UnityEventTools.AddStringPersistentListener(manager.OnAllDevicesRepaired, tracker.Activate, "cockpit");
+            UnityEventTools.AddStringPersistentListener(manager.OnAllDevicesRepaired, tracker.Announce,
+                "<color=#5CFF9D>ENGINE ONLINE</color>\n<size=60%>The COCKPIT door is open</size>");
+            SetFields(cockpitTrigger, so => so.FindProperty("levelManager").objectReferenceValue = manager);
+
+            BuildPostProcessing();
+            MenuSceneBuilder.CreateMusic(LEVEL_MUSIC_VOLUME);
+            new GameObject("SfxVolume").AddComponent<SfxVolumeApplier>();
+            UiBuildUtils.CreateFader();
+
+            SpaceBackdropBuilder.Build(null, new Vector3(15f, 4f, LAUNCH_BAY.Z1), Vector3.forward);
+        }
+
+        // ---------- Engine bay ----------
+
+        private static Doors BuildEngineBay(Transform parent)
+        {
+            var openings = new[]
+            {
+                (Side.West, DOOR_CELL), (Side.East, DOOR_CELL), (Side.South, DOOR_CELL), (Side.North, DOOR_CELL),
+                (Side.South, ARRIVAL_CELL),
+            };
+            var glass = new HashSet<(int, int)> { (1, 1), (2, 1), (3, 1), (1, 2), (2, 2), (3, 2), (1, 3), (2, 3), (3, 3) };
+            BuildRoom("Shell", parent, HUB, 0f, new[] { WALL, WALL_UPPER }, openings, glassRoofCells: glass);
+
+            var doors = new Doors
+            {
+                room1 = HubDoor("Door_Room1", parent, Side.West, DOOR_CELL, "ROOM 1", ROOM1_COLOR),
+                room2 = HubDoor("Door_Room2", parent, Side.East, DOOR_CELL, "ROOM 2", ROOM2_COLOR),
+                room3 = HubDoor("Door_Room3", parent, Side.South, DOOR_CELL, "ROOM 3", ROOM3_COLOR),
+                cockpit = HubDoor("Door_Cockpit", parent, Side.North, DOOR_CELL, "COCKPIT", COCKPIT_COLOR, auto: false),
+                arrival = HubDoor("Door_Arrival", parent, Side.South, ARRIVAL_CELL, "HANGAR LIFT", new Color(0.5f, 0.55f, 0.6f),
+                    signWidth: 2.6f, fontSize: 80f),
+            };
+
+            // Lighting: dim emergency red on the walls, cool work lights on the engine from above.
+            EmergencyLight(parent, new Vector3(0f, 3.1f, 4f), 0f, 12f);
+            EmergencyLight(parent, new Vector3(0f, 3.1f, 26f), 0f, 12f);
+            EmergencyLight(parent, new Vector3(30f, 3.1f, 4f), 180f, 12f);
+            EmergencyLight(parent, new Vector3(30f, 3.1f, 26f), 180f, 12f);
+            foreach (var (x, z, shadows) in new[] { (9f, 10f, true), (21f, 10f, false), (9f, 22f, false), (21f, 22f, true) })
+            {
+                var spot = CreatePointLight("WorkLight", parent, new Vector3(x, 7.4f, z), new Color(0.75f, 0.85f, 1f), 30f, 16f);
+                spot.type = LightType.Spot;
+                spot.spotAngle = 70f;
+                spot.innerSpotAngle = 35f;
+                spot.transform.rotation = Quaternion.LookRotation(ENGINE_POSITION + Vector3.up * 1.5f - spot.transform.position);
+                spot.shadows = shadows ? LightShadows.Soft : LightShadows.None;
+            }
+
+            PlaceCrate(parent, new Vector3(3f, 0f, 3f), 20f);
+            PlaceCrate(parent, new Vector3(4.6f, 0f, 2.2f), 80f);
+            PlaceCrate(parent, new Vector3(26.5f, 0f, 27f), 10f);
+            PlaceCrate(parent, new Vector3(26.6f, 0.75f, 27.1f), 55f);
+            PlaceCrate(parent, new Vector3(3.5f, 0f, 27f), 35f);
+            return doors;
+        }
+
+        /// <summary>A hub door with its sign above; room doors open by themselves when the player comes close.</summary>
+        private static Door HubDoor(string name, Transform parent, Side side, int cell, string label, Color color,
+            bool auto = true, float signWidth = 3.6f, float fontSize = 120f)
+        {
+            var door = BuildDoor(name, parent, HUB, side, cell);
+            var inward = RoomRect.Inward(side);
+            BuildSign($"Sign_{name}", parent, label, HUB.CellCenter(side, cell, SIGN_Y) + inward * 0.06f, inward, color,
+                width: signWidth, fontSize: fontSize);
+            if (auto) AddAutoDoor(door, HUB.CellCenter(side, cell, 2f), side);
+            return door;
+        }
+
+        private static AutoDoor AddAutoDoor(Door door, Vector3 center, Side side)
+        {
+            var go = new GameObject("AutoDoorSensor", typeof(BoxCollider));
+            go.transform.SetParent(door.transform, true);
+            go.transform.position = center;
+            var box = go.GetComponent<BoxCollider>();
+            box.isTrigger = true;
+            bool alongZ = side == Side.West || side == Side.East;
+            box.size = alongZ ? new Vector3(DOOR_SENSOR_DEPTH, 4f, SEGMENT) : new Vector3(SEGMENT, 4f, DOOR_SENSOR_DEPTH);
+            var auto = go.AddComponent<AutoDoor>();
+            SetFields(auto, so => so.FindProperty("door").objectReferenceValue = door);
+            return auto;
+        }
+
+        private static GameObject BuildEngine(Transform parent)
+        {
+            var engine = (GameObject)PrefabUtility.InstantiatePrefab(Level2AssetBuilder.LoadModel("SM_ShuttleEngine"), parent);
+            engine.name = "ShuttleEngine";
+            engine.transform.position = ENGINE_POSITION;
+            engine.transform.Find("Engine_Body").gameObject.AddComponent<MeshCollider>();
+            foreach (var part in new[] { "Housing_Fixed", "Coupling_Fixed", "FuelCell_Installed" })
+            {
+                engine.transform.Find(part).gameObject.SetActive(false);
+            }
+            foreach (var go in EngineOnlineObjects(engine)) go.SetActive(false);
+            return engine;
+        }
+
+        private static List<GameObject> EngineOnlineObjects(GameObject engine)
+        {
+            var list = new List<GameObject>
+            {
+                engine.transform.Find("Nozzle_Glow").gameObject,
+                engine.transform.Find("Engine_Lights").gameObject,
+            };
+            var glowRoot = engine.transform.Find("OnlineGlow");
+            if (glowRoot == null)
+            {
+                glowRoot = Group("OnlineGlow", engine.transform);
+                var nozzle = CreatePointLight("NozzleLight", glowRoot, ENGINE_POSITION + new Vector3(0f, 2.6f, -5.5f),
+                    Level2AssetBuilder.ENGINE_CYAN, 6f, 9f);
+                nozzle.shadows = LightShadows.None;
+                var top = CreatePointLight("EngineLight", glowRoot, ENGINE_POSITION + new Vector3(0f, 5.5f, 0f),
+                    Level2AssetBuilder.ENGINE_CYAN, 3f, 10f);
+                top.shadows = LightShadows.None;
+            }
+            list.Add(glowRoot.gameObject);
+            return list;
+        }
+
+        private static List<RepairableDevice> BuildFaults(Transform parent, GameObject engine, ObjectiveTracker tracker)
+        {
+            var e = ENGINE_POSITION;
+            var housing = BuildFault(parent, engine, "Fault1_EngineHousing", "engine housing", "Repair", "Finish repair",
+                center: e + new Vector3(-2.35f, 1.75f, 1.0f), size: new Vector3(0.9f, 1.9f, 2.6f), outward: Vector3.left,
+                questions: new[] { "L2_D1_Q1_ForLoop", "L2_D1_Q2_ArrayIndex" }, item: ItemKind.Hammer,
+                hint: "Search ROOM 1, west of the engine.", broken: "Housing_Broken", fixedPart: "Housing_Fixed");
+            var coupling = BuildFault(parent, engine, "Fault2_FuelCoupling", "fuel coupling", "Repair", "Finish repair",
+                center: e + new Vector3(2.5f, 1.35f, 0.9f), size: new Vector3(0.9f, 1.3f, 2.2f), outward: Vector3.right,
+                questions: new[] { "L2_D2_Q1_Parameters", "L2_D2_Q2_ReturnValue" }, item: ItemKind.Wrench,
+                hint: "Search ROOM 2, east of the engine.", broken: "Coupling_Broken", fixedPart: "Coupling_Fixed");
+            var port = BuildFault(parent, engine, "Fault3_FuelPort", "fuel cell", "Install", "Install fuel cell",
+                center: e + new Vector3(0f, 0.85f, -7.6f), size: new Vector3(1.4f, 1.7f, 1.2f), outward: Vector3.back,
+                questions: new[] { "L2_D3_Q1_Or", "L2_D3_Q2_Break" }, item: ItemKind.FuelCell,
+                hint: "Search ROOM 3, south of the engine.", broken: null, fixedPart: "FuelCell_Installed");
+
+            UnityEventTools.AddStringPersistentListener(housing.OnRepaired, tracker.Complete, "fault1");
+            UnityEventTools.AddStringPersistentListener(coupling.OnRepaired, tracker.Complete, "fault2");
+            UnityEventTools.AddStringPersistentListener(port.OnRepaired, tracker.Complete, "fault3");
+            return new List<RepairableDevice> { housing, coupling, port };
+        }
+
+        private static RepairableDevice BuildFault(Transform parent, GameObject engine, string name, string deviceName,
+            string verb, string finishLabel, Vector3 center, Vector3 size, Vector3 outward, string[] questions,
+            ItemKind item, string hint, string broken, string fixedPart)
+        {
+            var go = new GameObject(name, typeof(BoxCollider));
+            go.transform.SetParent(parent, false);
+            go.transform.position = center;
+            go.GetComponent<BoxCollider>().size = size;
+
+            var sparkPoint = center + outward * (Mathf.Abs(Vector3.Dot(size, outward)) * 0.5f) + Vector3.up * 0.3f;
+            var malfunction = MalfunctionBuilder.Add(go.transform, sparkPoint, outward,
+                center + outward * 0.7f + Vector3.up * (size.y * 0.5f + 0.75f), addFaultLight: true);
+
+            var toDeactivate = new List<Object> { malfunction };
+            if (broken != null) toDeactivate.Add(engine.transform.Find(broken).gameObject);
+            var repairedGlow = CreatePointLight("RepairedGlow", go.transform, sparkPoint + outward * 0.5f, REPAIRED_GREEN, 1.2f, 3.5f);
+            repairedGlow.shadows = LightShadows.None;
+            repairedGlow.gameObject.SetActive(false);
+
+            var device = go.AddComponent<RepairableDevice>();
+            SetFields(device, so =>
+            {
+                so.FindProperty("deviceName").stringValue = deviceName;
+                so.FindProperty("actionVerb").stringValue = verb;
+                so.FindProperty("finishLabel").stringValue = finishLabel;
+                SetObjectArray(so.FindProperty("questions"), questions.Select(q => (Object)Question(q)).ToList());
+                so.FindProperty("requiredItem").objectReferenceValue = ItemAssetBuilder.Item(item);
+                so.FindProperty("missingItemHint").stringValue = hint;
+                SetObjectArray(so.FindProperty("activateOnRepair"),
+                    new Object[] { engine.transform.Find(fixedPart).gameObject, repairedGlow.gameObject });
+                SetObjectArray(so.FindProperty("deactivateOnRepair"), toDeactivate);
+            });
+            return device;
+        }
+
+        // ---------- Objectives and items ----------
+
+        private static ObjectiveTracker BuildObjectives()
+        {
+            var tracker = new GameObject("ObjectiveTracker").AddComponent<ObjectiveTracker>();
+            var objectives = new (string id, string text, bool active, string[] then)[]
+            {
+                ("hammer", "Find a hammer in ROOM 1", true, new[] { "fault1" }),
+                ("wrench", "Find a wrench in ROOM 2", true, new[] { "fault2" }),
+                ("fuel", "Find a fuel cell in ROOM 3", true, new[] { "fault3" }),
+                ("fault1", "Repair the engine housing (hammer)", false, new string[0]),
+                ("fault2", "Repair the fuel coupling (wrench)", false, new string[0]),
+                ("fault3", "Install the fuel cell", false, new string[0]),
+                ("cockpit", "Board the shuttle: COCKPIT door", false, new string[0]),
+            };
+            SetFields(tracker, so =>
+            {
+                var list = so.FindProperty("objectives");
+                list.arraySize = objectives.Length;
+                for (int i = 0; i < objectives.Length; i++)
+                {
+                    var o = objectives[i];
+                    var element = list.GetArrayElementAtIndex(i);
+                    element.FindPropertyRelative("id").stringValue = o.id;
+                    element.FindPropertyRelative("text").stringValue = o.text;
+                    element.FindPropertyRelative("activeAtStart").boolValue = o.active;
+                    var next = element.FindPropertyRelative("then");
+                    next.arraySize = o.then.Length;
+                    for (int j = 0; j < o.then.Length; j++) next.GetArrayElementAtIndex(j).stringValue = o.then[j];
+                }
+                so.FindProperty("startBanner").stringValue =
+                    "ENGINE BAY\n<size=60%>Fix the shuttle's 3 engine faults to escape the station</size>";
+            });
+            return tracker;
+        }
+
+        private static ItemPickup AddItem(ItemKind kind, Transform parent, Vector3 position, ObjectiveTracker tracker, string objective)
+        {
+            var pickup = ItemAssetBuilder.CreatePickup(kind, parent, position, Quaternion.identity, droppable: false);
+            UnityEventTools.AddStringPersistentListener(pickup.OnPickedUp, tracker.Complete, objective);
+            return pickup;
+        }
+
+        // ---------- Rooms ----------
+
+        /// <summary>ROOM 1: an 8 m high storage room west of the hub. Returns its floor rectangle.</summary>
+        private static RoomRect BuildRoom1(Transform parent)
+        {
+            Place("Corridor_Test_01", parent, new Vector3(-8f, 0f, 12f), 0f, name: "Corridor_Room1");
+            Place("Light_Corridor_01", parent, new Vector3(-5f, 4f, 15f), 90f);
+            BuildRoom("Shell", parent, ROOM1, 0f, new[] { WALL_ALT, WALL_PLAIN }, new[] { (Side.East, 1) });
+            EmergencyLight(parent, new Vector3(ROOM1.x0, 3.1f, 15f), 0f, 14f);
+            EmergencyLight(parent, new Vector3(ROOM1.X1, 3.1f, 8f), 180f, 10f);
+            PlaceCrate(parent, new Vector3(-25f, 0f, 9f), 15f);
+            PlaceCrate(parent, new Vector3(-13.5f, 0f, 22f), 70f);
+            TameLights(parent.gameObject);
+            return ROOM1;
+        }
+
+        /// <summary>ROOM 2: long and high, a pit between the entry ledge (west) and the far ledge (east).</summary>
+        private static RoomRect BuildRoom2(Transform parent)
+        {
+            Place("Corridor_Test_01", parent, new Vector3(32f, 0f, 12f), 0f, name: "Corridor_Room2");
+            Place("Light_Corridor_01", parent, new Vector3(35f, 4f, 15f), 90f);
+
+            var shell = Group("Shell", parent);
+            BuildFloor(shell, ROOM2, 0f, skip: (ix, iz) => ix != 0 && ix != ROOM2.cellsX - 1);
+            BuildFloor(shell, ROOM2, ROOM2_PIT_Y);
+            BuildWalls(shell, ROOM2, ROOM2_PIT_Y, WALL_PLAIN);
+            BuildWalls(shell, ROOM2, ROOM2_PIT_Y + TIER_HEIGHT, WALL_PLAIN);
+            BuildWalls(shell, ROOM2, 0f, WALL, new HashSet<(Side, int)> { (Side.West, 1) });
+            BuildWalls(shell, ROOM2, TIER_HEIGHT, WALL_UPPER);
+            BuildRoof(shell, ROOM2, 2f * TIER_HEIGHT);
+            TameLights(shell.gameObject);
+
+            // Red glow far down in the pit; falling in returns the player to the last checkpoint.
+            for (int i = 0; i < 3; i++)
+            {
+                var glow = CreatePointLight("PitGlow", parent, new Vector3(52f + i * 12f, ROOM2_PIT_Y + 1f, 15f), EMERGENCY_RED, 4f, 14f);
+                glow.shadows = LightShadows.None;
+            }
+            var fall = new GameObject("FallTrigger", typeof(BoxCollider));
+            fall.transform.SetParent(parent, false);
+            fall.transform.position = new Vector3(ROOM2.Center().x, ROOM2_PIT_Y + 3f, ROOM2.Center().z);
+            var box = fall.GetComponent<BoxCollider>();
+            box.isTrigger = true;
+            box.size = new Vector3(ROOM2.cellsX * SEGMENT, 2f, ROOM2.cellsZ * SEGMENT);
+            fall.AddComponent<FallTrigger>();
+
+            var entry = Group("Spawn_Room2Entry", parent);
+            entry.SetPositionAndRotation(new Vector3(ROOM2.x0 + 2.5f, 0.1f, 15f), Quaternion.Euler(0f, 90f, 0f));
+            AddCheckpoint("Checkpoint_Room2Entry", parent, new Vector3(ROOM2.x0 + 3f, 2f, 15f), new Vector3(5f, 4f, 17f), entry);
+            EmergencyLight(parent, new Vector3(ROOM2.x0, 3.1f, 9f), 0f, 10f);
+            return ROOM2;
+        }
+
+        /// <summary>ROOM 3: a long corridor running south from the hub. Returns the fuel cell position.</summary>
+        private static Vector3 BuildRoom3(Transform parent)
+        {
+            for (int i = 0; i < ROOM3_SEGMENTS; i++)
+            {
+                float zEnd = -2f - i * SEGMENT;
+                // At yaw 90 the corridor spans x 0..6 and z -6..0 from its pivot.
+                var segment = Place("Corridor_Test_01", parent, new Vector3(12f, 0f, zEnd), 90f, name: $"Corridor_{i + 1}");
+                TameLights(segment);
+                Place("Light_Corridor_01", parent, new Vector3(15f, 4f, zEnd - 3f), 0f);
+            }
+            float endZ = -2f - ROOM3_SEGMENTS * SEGMENT;
+            Place(WALL, parent, new Vector3(18f, 0f, endZ), 270f, name: "EndWall");
+            TameLights(parent.gameObject);
+            return new Vector3(15f, PICKUP_HOVER_Y, endZ + 3f);
+        }
+
+        private static void BuildArrival(Transform parent)
+        {
+            Place("Corridor_Test_01", parent, new Vector3(24f, 0f, -2f), 90f, name: "ArrivalVestibule");
+            Place(WALL, parent, new Vector3(30f, 0f, -8f), 270f, name: "EndWall");
+            TameLights(parent.gameObject);
+        }
+
+        // ---------- Shuttle ----------
+
+        /// <summary>Boarding corridor and cockpit; returns the trigger that ends the level and the cockpit lights.</summary>
+        private static LevelExitTrigger BuildCockpit(Transform parent, out List<GameObject> lights)
+        {
+            // At yaw 270 the corridor spans x -6..0 and z 0..6 from its pivot.
+            Place("Corridor_Test_02", parent, new Vector3(18f, 0f, 32f), 270f, name: "BoardingCorridor");
+            var openings = new[] { (Side.South, 1), (Side.North, 0), (Side.North, 1), (Side.North, 2) };
+            BuildRoom("Cockpit", parent, COCKPIT, 0f, new[] { WALL }, openings);
+
+            var glass = AssetDatabase.LoadAssetAtPath<Material>(Level2AssetBuilder.ART_ROOT + "/Materials/M_Windshield.mat")
+                        ?? CreateGlassMaterial();
+            var shield = GameObject.CreatePrimitive(PrimitiveType.Cube);
+            shield.name = "Windshield";
+            shield.transform.SetParent(parent, false);
+            shield.transform.position = new Vector3(COCKPIT.Center().x, 2.3f, COCKPIT.Z1 + 0.05f);
+            shield.transform.localScale = new Vector3(COCKPIT.cellsX * SEGMENT, 4.6f, 0.08f);
+            shield.GetComponent<Renderer>().sharedMaterial = glass;
+            var console = GameObject.CreatePrimitive(PrimitiveType.Cube);
+            console.name = "FlightConsole";
+            console.transform.SetParent(parent, false);
+            console.transform.position = new Vector3(COCKPIT.Center().x, 0.5f, COCKPIT.Z1 - 0.6f);
+            console.transform.localScale = new Vector3(COCKPIT.cellsX * SEGMENT, 1f, 1.2f);
+            console.GetComponent<Renderer>().sharedMaterial = Level2AssetBuilder.Lit("M_EngineDarkConsole", new Color(0.08f, 0.09f, 0.11f), 0.6f, 0.6f);
+
+            lights = new List<GameObject>();
+            for (int i = 0; i < 3; i++)
+            {
+                var l = CreatePointLight("CockpitLight", parent, new Vector3(9f + i * 6f, 3.6f, 46f), new Color(0.6f, 0.8f, 1f), 2.5f, 8f);
+                l.shadows = LightShadows.None;
+                l.gameObject.SetActive(false);
+                lights.Add(l.gameObject);
+            }
+            TameLights(parent.gameObject);
+
+            var triggerGo = new GameObject("CockpitTrigger", typeof(BoxCollider));
+            triggerGo.transform.SetParent(parent, false);
+            triggerGo.transform.position = new Vector3(COCKPIT.Center().x, 1.5f, COCKPIT.z0 + 4f);
+            var box = triggerGo.GetComponent<BoxCollider>();
+            box.isTrigger = true;
+            box.size = new Vector3(COCKPIT.cellsX * SEGMENT, 3f, 3f);
+            return triggerGo.AddComponent<LevelExitTrigger>();
+        }
+
+        private static Material CreateGlassMaterial()
+        {
+            var material = Level2AssetBuilder.Lit("M_Windshield", new Color(0.55f, 0.75f, 0.9f, 0.12f), 0.95f, 0f);
+            material.SetFloat("_Surface", 1f);
+            material.SetFloat("_Blend", 0f);
+            return ValidateLitMaterial(material);
+        }
+
+        /// <summary>The hall in front of the cockpit windshield, closed by the hangar doors at its far end.</summary>
+        private static void BuildLaunchBay(Transform parent)
+        {
+            var shell = Group("Shell", parent);
+            const float BAY_FLOOR = -4f;
+            BuildFloor(shell, LAUNCH_BAY, BAY_FLOOR);
+            var noSouth = new HashSet<(Side, int)>(Enumerable.Range(0, LAUNCH_BAY.cellsX).Select(c => (Side.South, c)));
+            var doorCells = new HashSet<(Side, int)>(noSouth.Concat(new[] { (Side.North, 2), (Side.North, 3), (Side.North, 4) }));
+            for (int tier = 0; tier < 4; tier++)
+            {
+                BuildWalls(shell, LAUNCH_BAY, BAY_FLOOR + tier * TIER_HEIGHT, tier == 0 ? WALL : WALL_PLAIN,
+                    tier < 3 ? doorCells : noSouth, corners: false);
+            }
+            BuildRoof(shell, LAUNCH_BAY, BAY_FLOOR + 4f * TIER_HEIGHT);
+            TameLights(shell.gameObject);
+
+            // Hangar doors: two kit door leaves scaled up to fill the 18 x 12 m opening.
+            var doorRoot = Group("HangarDoors", parent);
+            float doorZ = LAUNCH_BAY.Z1 + 0.5f;
+            var scale = new Vector3(9.6f / 4.75f, 12f / 3.94f, 2f);
+            var left = Place("Door_Left_01", doorRoot, new Vector3(15f, BAY_FLOOR, doorZ - 0.5f), 0f, scale, "Leaf_Left");
+            var right = Place("Door_Right_01", doorRoot, new Vector3(15f, BAY_FLOOR, doorZ - 0.5f), 0f, scale, "Leaf_Right");
+            var door = doorRoot.gameObject.AddComponent<Door>();
+            SetFields(door, so =>
+            {
+                so.FindProperty("duration").floatValue = 4f;
+                var leaves = so.FindProperty("leaves");
+                leaves.arraySize = 2;
+                leaves.GetArrayElementAtIndex(0).FindPropertyRelative("transform").objectReferenceValue = left.transform;
+                leaves.GetArrayElementAtIndex(0).FindPropertyRelative("openOffset").vector3Value = new Vector3(-10f, 0f, 0f);
+                leaves.GetArrayElementAtIndex(1).FindPropertyRelative("transform").objectReferenceValue = right.transform;
+                leaves.GetArrayElementAtIndex(1).FindPropertyRelative("openOffset").vector3Value = new Vector3(10f, 0f, 0f);
+            });
+            for (int i = 0; i < 4; i++)
+            {
+                var hazard = CreatePointLight("HazardLight", parent, new Vector3(4f + i * 7.3f, 6f, LAUNCH_BAY.Z1 - 2f), EMERGENCY_RED, 3f, 10f);
+                hazard.shadows = LightShadows.None;
+                hazard.gameObject.AddComponent<FlickeringLight>();
+            }
+        }
+
+        // ---------- Helpers ----------
+
+        private static void AddCheckpoint(string name, Transform parent, Vector3 center, Vector3 size, Transform spawn)
+        {
+            var go = new GameObject(name, typeof(BoxCollider));
+            go.transform.SetParent(parent, false);
+            go.transform.position = center;
+            var box = go.GetComponent<BoxCollider>();
+            box.isTrigger = true;
+            box.size = size;
+            var checkpoint = go.AddComponent<Checkpoint>();
+            SetFields(checkpoint, so => so.FindProperty("spawnPoint").objectReferenceValue = spawn);
+        }
+
+        private static void BakeNavMesh(Transform environment)
+        {
+            foreach (var door in environment.GetComponentsInChildren<Door>())
+            {
+                foreach (Transform leaf in door.transform)
+                {
+                    if (leaf.name.StartsWith("Leaf_")) leaf.gameObject.AddComponent<NavMeshModifier>().ignoreFromBuild = true;
+                }
+            }
+
+            var surface = new GameObject("NavMesh").AddComponent<NavMeshSurface>();
+            surface.collectObjects = CollectObjects.All;
+            surface.useGeometry = NavMeshCollectGeometry.PhysicsColliders;
+            surface.BuildNavMesh();
+
+            AssetDatabase.DeleteAsset(NAVMESH_PATH);
+            AssetDatabase.CreateAsset(surface.navMeshData, NAVMESH_PATH);
+
+            var path = new NavMeshPath();
+            bool found = NavMesh.SamplePosition(ROOM1.Center(), out var from, 2f, NavMesh.AllAreas)
+                         && NavMesh.SamplePosition(ROOM1.Center() + new Vector3(7f, 0f, 0f), out var to, 2f, NavMesh.AllAreas)
+                         && NavMesh.CalculatePath(from.position, to.position, NavMesh.AllAreas, path)
+                         && path.status == NavMeshPathStatus.PathComplete;
+            if (!found) throw new System.InvalidOperationException("Level 2 NavMesh: ROOM 1 is not walkable.");
+        }
+    }
+}
