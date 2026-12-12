@@ -53,8 +53,33 @@ namespace Starfall.EditorTools
                 ["M_InfectedGlow"] = Emissive(Lit("M_InfectedGlow", INFECTION_GREEN, 0.5f, 0f), INFECTION_GREEN * 5f),
                 ["M_InfectedGear"] = Lit("M_InfectedGear", new Color(0.18f, 0.19f, 0.21f), 0.55f, 0.6f),
             };
+            var shuttle = new Dictionary<string, Material>
+            {
+                ["M_ShuttleHull"] = Lit("M_ShuttleHull", new Color(0.74f, 0.76f, 0.79f), 0.55f, 0.3f),
+                ["M_ShuttleDark"] = Lit("M_ShuttleDark", new Color(0.07f, 0.08f, 0.1f), 0.55f, 0.6f),
+                ["M_ShuttleStripe"] = Lit("M_ShuttleStripe", new Color(1f, 0.42f, 0.05f), 0.45f, 0.2f),
+                ["M_ShuttleGlass"] = Lit("M_ShuttleGlass", new Color(0.04f, 0.1f, 0.17f), 0.95f, 0.3f),
+                ["M_ShuttleGlow"] = Emissive(Lit("M_ShuttleGlow", ENGINE_CYAN, 0.5f, 0f), ENGINE_CYAN * 6f),
+            };
+            var cockpit = new Dictionary<string, Material>
+            {
+                ["M_CockpitPanel"] = Lit("M_CockpitPanel", new Color(0.09f, 0.1f, 0.12f), 0.5f, 0.5f),
+                ["M_CockpitTrim"] = Lit("M_CockpitTrim", new Color(0.42f, 0.44f, 0.47f), 0.55f, 0.6f),
+                ["M_CockpitSeat"] = Lit("M_CockpitSeat", new Color(0.17f, 0.12f, 0.09f), 0.2f, 0f),
+                ["M_CockpitScreen"] = Emissive(Lit("M_CockpitScreen", ENGINE_CYAN, 0.8f, 0f), ENGINE_CYAN * 1.6f),
+                ["M_CockpitButtons"] = Emissive(Lit("M_CockpitButtons", new Color(1f, 0.6f, 0.15f), 0.6f, 0f), new Color(1f, 0.6f, 0.15f) * 2f),
+            };
+            var earth = new Dictionary<string, Material>
+            {
+                ["M_Earth"] = Textured(Lit("M_Earth", Color.white, 0.25f, 0f), "T_Earth"),
+                ["M_EarthClouds"] = Transparent(Textured(Lit("M_EarthClouds", new Color(1f, 1f, 1f, 0.9f), 0.1f, 0f), "T_EarthClouds")),
+            };
             AssetDatabase.SaveAssets();
             RemapModelMaterials(MODELS + "SM_ShuttleEngine.fbx", engine);
+            RemapModelMaterials(MODELS + "SM_Shuttle.fbx", shuttle);
+            RemapModelMaterials(MODELS + "SM_CockpitProps.fbx", cockpit);
+            RemapModelMaterials(MODELS + "SM_Earth.fbx", earth);
+            BuildCinematicAudio();
             RemapModelMaterials(MODELS + "SM_Infected.fbx", infected);
             BuildInfectedPrefab();
             AssetDatabase.SaveAssets();
@@ -173,6 +198,90 @@ namespace Starfall.EditorTools
             material.SetFloat("_Smoothness", smoothness);
             material.SetFloat("_Metallic", metallic);
             return ValidateLitMaterial(material);
+        }
+
+        /// <summary>Sets the base map; the texture lives in Art/Level2/Textures (made in Blender).</summary>
+        public static Material Textured(Material material, string texture)
+        {
+            string path = ART_ROOT + "/Textures/" + texture + ".png";
+            var importer = (TextureImporter)AssetImporter.GetAtPath(path);
+            if (importer == null) throw new System.IO.FileNotFoundException($"Texture missing: {path}");
+            if (importer.wrapModeV != TextureWrapMode.Clamp || importer.maxTextureSize != 2048 || !importer.alphaIsTransparency)
+            {
+                importer.wrapModeU = TextureWrapMode.Repeat;   // longitude wraps around the sphere, latitude does not
+                importer.wrapModeV = TextureWrapMode.Clamp;
+                importer.maxTextureSize = 2048;
+                importer.alphaIsTransparency = true;
+                importer.SaveAndReimport();
+            }
+            material.SetTexture("_BaseMap", AssetDatabase.LoadAssetAtPath<Texture2D>(path));
+            return ValidateLitMaterial(material);
+        }
+
+        public static Material Transparent(Material material)
+        {
+            material.SetFloat("_Surface", 1f);
+            material.SetFloat("_Blend", 0f);
+            return ValidateLitMaterial(material);
+        }
+
+        // ---------- Cinematic audio ----------
+
+        public const string CINEMATIC_AUDIO = "Assets/Starfall/Audio/Cinematic/";
+
+        /// <summary>
+        /// Saves the code-generated cinematic sounds as WAV files so the launch Timeline can use them as clips.
+        /// Files are rewritten only when the generated audio changed.
+        /// </summary>
+        private static void BuildCinematicAudio()
+        {
+            System.IO.Directory.CreateDirectory(CINEMATIC_AUDIO);
+            foreach (var clip in new[]
+                     {
+                         ProceduralSfx.CreateEngineSpool(), ProceduralSfx.CreateHangarRumble(), ProceduralSfx.CreateLaunchRoar(),
+                         ProceduralSfx.CreateSpaceRush(), ProceduralSfx.CreateSuccessSting(),
+                     })
+            {
+                string path = CINEMATIC_AUDIO + "SFX_" + clip.name + ".wav";
+                var bytes = EncodeWav(clip);
+                if (System.IO.File.Exists(path) && System.IO.File.ReadAllBytes(path).SequenceEqual(bytes)) continue;
+                System.IO.File.WriteAllBytes(path, bytes);
+                AssetDatabase.ImportAsset(path);
+            }
+        }
+
+        public static AudioClip LoadCinematicClip(string name)
+        {
+            var clip = AssetDatabase.LoadAssetAtPath<AudioClip>(CINEMATIC_AUDIO + "SFX_" + name + ".wav");
+            if (clip == null) throw new System.IO.FileNotFoundException($"Cinematic sound missing: SFX_{name}.wav. Run Build Level 2 Assets.");
+            return clip;
+        }
+
+        /// <summary>16-bit PCM mono WAV.</summary>
+        private static byte[] EncodeWav(AudioClip clip)
+        {
+            var samples = new float[clip.samples * clip.channels];
+            clip.GetData(samples, 0);
+            using (var stream = new System.IO.MemoryStream())
+            using (var writer = new System.IO.BinaryWriter(stream))
+            {
+                int dataSize = samples.Length * 2;
+                writer.Write(System.Text.Encoding.ASCII.GetBytes("RIFF"));
+                writer.Write(36 + dataSize);
+                writer.Write(System.Text.Encoding.ASCII.GetBytes("WAVEfmt "));
+                writer.Write(16);
+                writer.Write((short)1);
+                writer.Write((short)clip.channels);
+                writer.Write(clip.frequency);
+                writer.Write(clip.frequency * clip.channels * 2);
+                writer.Write((short)(clip.channels * 2));
+                writer.Write((short)16);
+                writer.Write(System.Text.Encoding.ASCII.GetBytes("data"));
+                writer.Write(dataSize);
+                foreach (float sample in samples) writer.Write((short)(Mathf.Clamp(sample, -1f, 1f) * short.MaxValue));
+                writer.Flush();
+                return stream.ToArray();
+            }
         }
 
         public static Material Emissive(Material material, Color emission)

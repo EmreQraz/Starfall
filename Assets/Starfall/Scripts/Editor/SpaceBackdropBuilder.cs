@@ -124,7 +124,7 @@ namespace Starfall.EditorTools
             return go;
         }
 
-        private static void Spin(GameObject go, float x, float y, float z)
+        internal static void Spin(GameObject go, float x, float y, float z)
         {
             var turn = go.AddComponent<Turn_Move>();   // rotation helper shipped with the sci-fi kit
             turn.TurnX = x;

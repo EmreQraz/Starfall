@@ -161,9 +161,10 @@ namespace Starfall.EditorTools
         private static Material SparkMaterial() => AdditiveMaterial("M_Sparks", SPARK_HDR_TINT);
 
         /// <summary>Additive glow particle material; an HDR tint above 1 makes bloom pick it up.</summary>
-        internal static Material AdditiveMaterial(string name, Color hdrTint)
+        /// <summary>Additive particle material. The kit's Glow.png is orange; pass "Smoke.png" (white) for cool colours.</summary>
+        internal static Material AdditiveMaterial(string name, Color hdrTint, string texture = "Glow.png")
         {
-            var material = ParticleMaterial(name, "Glow.png");
+            var material = ParticleMaterial(name, texture);
             material.SetColor("_BaseColor", hdrTint);
             material.SetFloat("_Blend", 2f);   // additive
             material.SetFloat("_SrcBlend", (float)BlendMode.SrcAlpha);

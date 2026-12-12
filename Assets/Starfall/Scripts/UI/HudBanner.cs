@@ -31,6 +31,14 @@ namespace Starfall.UI
             group.alpha = 0f;
         }
 
+        private void OnDisable()
+        {
+            // Disabling stops the coroutine; forget it so the banner works again once re-enabled.
+            routine = null;
+            queue.Clear();
+            group.alpha = 0f;
+        }
+
         private void OnDestroy()
         {
             if (instance == this) instance = null;
@@ -51,6 +59,12 @@ namespace Starfall.UI
         {
             if (queue.Count >= MAX_QUEUE) queue.Dequeue();   // drop the oldest rather than lag behind
             queue.Enqueue((message, sound));
+            // A hidden HUD (e.g. during a cinematic) cannot run coroutines: drop the message instead of erroring.
+            if (!isActiveAndEnabled)
+            {
+                queue.Clear();
+                return;
+            }
             if (routine == null) routine = StartCoroutine(Run());
         }
 

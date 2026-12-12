@@ -1,15 +1,20 @@
 using System.Collections.Generic;
 using System.Linq;
+using Starfall.Cinematics;
 using Starfall.Combat;
 using Starfall.Devices;
 using Starfall.Items;
 using Starfall.Level;
 using Starfall.Settings;
+using TMPro;
 using Unity.AI.Navigation;
+using Unity.Cinemachine;
 using UnityEditor;
 using UnityEditor.Events;
 using UnityEngine;
 using UnityEngine.AI;
+using UnityEngine.Playables;
+using UnityEngine.Timeline;
 using static Starfall.EditorTools.RoomBuildUtils;
 using static Starfall.EditorTools.SceneBuildUtils;
 using static Starfall.EditorTools.StationBuildUtils;
@@ -90,7 +95,7 @@ namespace Starfall.EditorTools
             BuildArrival(Group("Arrival", env));
             var shuttle = Group("Shuttle", env);
             var cockpitTrigger = BuildCockpit(shuttle, out var cockpitLights);
-            BuildLaunchBay(Group("LaunchBay", env));
+            var hangarDoors = BuildLaunchBay(Group("LaunchBay", env));
 
             // Bake before the player exists so its CharacterController does not cut a hole in the NavMesh.
             BakeNavMesh(env);
@@ -138,7 +143,9 @@ namespace Starfall.EditorTools
             UnityEventTools.AddStringPersistentListener(manager.OnAllDevicesRepaired, tracker.Activate, "cockpit");
             UnityEventTools.AddStringPersistentListener(manager.OnAllDevicesRepaired, tracker.Announce,
                 "<color=#5CFF9D>ENGINE ONLINE</color>\n<size=60%>The COCKPIT door is open</size>");
-            SetFields(cockpitTrigger, so => so.FindProperty("levelManager").objectReferenceValue = manager);
+            var cinematic = BuildLaunchCinematic(Group("LaunchCinematic"), hud, hangarDoors, camera);
+            UnityEventTools.AddVoidPersistentListener(cockpitTrigger.OnEntered, cinematic.Play);
+            UnityEventTools.AddStringPersistentListener(cockpitTrigger.OnEntered, tracker.Complete, "cockpit");
 
             BuildPostProcessing();
             MenuSceneBuilder.CreateMusic(LEVEL_MUSIC_VOLUME);
@@ -929,7 +936,7 @@ namespace Starfall.EditorTools
         // ---------- Shuttle ----------
 
         /// <summary>Boarding corridor and cockpit; returns the trigger that ends the level and the cockpit lights.</summary>
-        private static LevelExitTrigger BuildCockpit(Transform parent, out List<GameObject> lights)
+        private static PlayerTrigger BuildCockpit(Transform parent, out List<GameObject> lights)
         {
             // At yaw 270 the corridor spans x -6..0 and z 0..6 from its pivot.
             Place("Corridor_Test_02", parent, new Vector3(18f, 0f, 32f), 270f, name: "BoardingCorridor");
@@ -944,12 +951,7 @@ namespace Starfall.EditorTools
             shield.transform.position = new Vector3(COCKPIT.Center().x, 2.3f, COCKPIT.Z1 + 0.05f);
             shield.transform.localScale = new Vector3(COCKPIT.cellsX * SEGMENT, 4.6f, 0.08f);
             shield.GetComponent<Renderer>().sharedMaterial = glass;
-            var console = GameObject.CreatePrimitive(PrimitiveType.Cube);
-            console.name = "FlightConsole";
-            console.transform.SetParent(parent, false);
-            console.transform.position = new Vector3(COCKPIT.Center().x, 0.5f, COCKPIT.Z1 - 0.6f);
-            console.transform.localScale = new Vector3(COCKPIT.cellsX * SEGMENT, 1f, 1.2f);
-            console.GetComponent<Renderer>().sharedMaterial = Level2AssetBuilder.Lit("M_EngineDarkConsole", new Color(0.08f, 0.09f, 0.11f), 0.6f, 0.6f);
+            BuildCockpitProps(parent);
 
             lights = new List<GameObject>();
             for (int i = 0; i < 3; i++)
@@ -967,7 +969,31 @@ namespace Starfall.EditorTools
             var box = triggerGo.GetComponent<BoxCollider>();
             box.isTrigger = true;
             box.size = new Vector3(COCKPIT.cellsX * SEGMENT, 3f, 3f);
-            return triggerGo.AddComponent<LevelExitTrigger>();
+            return triggerGo.AddComponent<PlayerTrigger>();
+        }
+
+        private static readonly Vector3 PILOT_SEAT = new Vector3(13.6f, 0f, 48.6f);
+
+        /// <summary>Pilot and co-pilot seats, the curved flight console under the windshield and two side consoles.</summary>
+        private static void BuildCockpitProps(Transform parent)
+        {
+            var model = (GameObject)PrefabUtility.InstantiatePrefab(Level2AssetBuilder.LoadModel("SM_CockpitProps"), parent);
+            model.name = "CockpitProps";
+            PrefabUtility.UnpackPrefabInstance(model, PrefabUnpackMode.Completely, InteractionMode.AutomatedAction);
+            var props = model.transform;
+            Transform Part(string name) => props.Find(name) ?? throw new System.InvalidOperationException($"SM_CockpitProps has no '{name}'.");
+            Part("Console_Main").position = new Vector3(COCKPIT.Center().x, 0f, 50.5f);
+            Part("PilotSeat").position = PILOT_SEAT;
+            Part("CopilotSeat").position = new Vector3(COCKPIT.Center().x * 2f - PILOT_SEAT.x, 0f, PILOT_SEAT.z);
+            Object.DestroyImmediate(Part("Yoke").gameObject);
+            var side = Part("Console_Side");
+            side.SetPositionAndRotation(new Vector3(COCKPIT.x0 + 3f, 0f, 47.5f), Quaternion.Euler(0f, 180f, 0f));   // screens face the centre
+            var other = Object.Instantiate(side.gameObject, props).transform;
+            other.name = "Console_Side_R";
+            other.SetPositionAndRotation(new Vector3(COCKPIT.X1 - 3f, 0f, 47.5f), Quaternion.identity);
+            foreach (var r in props.GetComponentsInChildren<Renderer>()) r.gameObject.AddComponent<MeshCollider>();
+            var glow = CreatePointLight("ConsoleGlow", parent, new Vector3(COCKPIT.Center().x, 1.6f, 50.2f), new Color(0.3f, 0.75f, 1f), 1.2f, 5f);
+            glow.shadows = LightShadows.None;
         }
 
         private static Material CreateGlassMaterial()
@@ -979,7 +1005,7 @@ namespace Starfall.EditorTools
         }
 
         /// <summary>The hall in front of the cockpit windshield, closed by the hangar doors at its far end.</summary>
-        private static void BuildLaunchBay(Transform parent)
+        private static Door BuildLaunchBay(Transform parent)
         {
             var shell = Group("Shell", parent);
             const float BAY_FLOOR = -4f;
@@ -1017,6 +1043,321 @@ namespace Starfall.EditorTools
                 hazard.shadows = LightShadows.None;
                 hazard.gameObject.AddComponent<FlickeringLight>();
             }
+            return door;
+        }
+
+        // ---------- Launch cinematic ----------
+
+        private const string TIMELINE_PATH = "Assets/Starfall/Cinematics/LaunchCinematic.playable";
+        private const string SHAKE_NOISE = "Packages/com.unity.cinemachine/Presets/Noise/6D Shake.asset";
+        private const string HANDHELD_NOISE = "Packages/com.unity.cinemachine/Presets/Noise/Handheld_normal_mild.asset";
+        private const float BAY_FLOOR_Y = -4f;
+        private static readonly Vector3 SHUTTLE_REST = new Vector3(15f, BAY_FLOOR_Y, 62f);
+        private static readonly Vector3 SHUTTLE_DESTINATION = new Vector3(2600f, -1500f, 3000f);   // away from the ringed backdrop planet
+        private const float EARTH_RADIUS = 1400f;
+
+        /// <summary>
+        /// The ending: cinematic cameras, the shuttle that flies out, the destination planet, the overlay UI and
+        /// the Timeline (camera shots + sound) driven by LaunchCinematic. Shots: glide to the pilot seat (0-5.4 s,
+        /// blending from the player camera), shaking pilot view while the doors open (4.4-7), exterior launch
+        /// (7-10.5), chase into space towards the planet (10.5-18).
+        /// </summary>
+        private static LaunchCinematic BuildLaunchCinematic(Transform parent, GameObject hud, Door hangarDoors, Camera mainCamera)
+        {
+            // Shuttle and its effects (hidden until lift-off).
+            var shuttle = Group("LaunchShuttle", parent);
+            shuttle.position = SHUTTLE_REST;
+            var model = (GameObject)PrefabUtility.InstantiatePrefab(Level2AssetBuilder.LoadModel("SM_Shuttle"), shuttle);
+            model.transform.localPosition = Vector3.zero;
+            foreach (var r in model.GetComponentsInChildren<Renderer>()) r.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+            var flames = BuildEngineFlames(shuttle);
+            var streaks = BuildStarStreaks(shuttle);
+
+            var sunGo = new GameObject("CinematicSun", typeof(Light));
+            sunGo.transform.SetParent(parent, false);
+            sunGo.transform.rotation = Quaternion.LookRotation(new Vector3(-0.6f, -0.5f, -1f));   // from the front: lights the hull facing the exterior camera
+            var sun = sunGo.GetComponent<Light>();
+            sun.type = LightType.Directional;
+            sun.color = new Color(1f, 0.95f, 0.88f);
+            sun.intensity = 1.6f;
+            sun.shadows = LightShadows.None;
+            sun.cullingMask = 1;   // Default layer: the shuttle and the station hull, not the interiors' other layers
+
+            BuildEarth(parent);
+
+            // Cinemachine cameras (inactive until the cinematic starts, so they never steal the player view).
+            var rig = Group("CinematicCameras", parent);
+            var eye = PILOT_SEAT + new Vector3(0f, 1.75f, 0.25f);   // above the headrest, so the glide does not pass through it
+            var pilot = CinematicCamera("Cam_PilotSeat", rig, eye, Quaternion.Euler(7f, 0f, 0f), 62f, 200f);
+            var pilotShake = CinematicCamera("Cam_PilotShake", rig, eye, Quaternion.Euler(7f, 0f, 0f), 62f, 200f);
+            AddNoise(pilotShake, SHAKE_NOISE, 0.35f, 0.8f);
+            var exterior = CinematicCamera("Cam_HangarExterior", rig, new Vector3(26f, 2.5f, 110f), Quaternion.LookRotation(Vector3.back), 42f, 15000f);
+            exterior.Target.TrackingTarget = shuttle;
+            var aim = exterior.gameObject.AddComponent<CinemachineRotationComposer>();
+            aim.TargetOffset = new Vector3(0f, 2f, 0f);
+            aim.Damping = new Vector2(0.25f, 0.25f);
+            AddNoise(exterior, HANDHELD_NOISE, 1f, 1f);
+            var chase = CinematicCamera("Cam_Chase", rig, SHUTTLE_REST + new Vector3(0f, 5f, -16f), Quaternion.identity, 60f, 15000f);
+            chase.Target.TrackingTarget = shuttle;
+            var follow = chase.gameObject.AddComponent<CinemachineFollow>();
+            follow.FollowOffset = new Vector3(2.5f, 4.2f, -15f);
+            follow.TrackerSettings.BindingMode = Unity.Cinemachine.TargetTracking.BindingMode.LockToTargetWithWorldUp;
+            follow.TrackerSettings.PositionDamping = new Vector3(0.4f, 0.4f, 0.15f);
+            var lookAt = chase.gameObject.AddComponent<CinemachineRotationComposer>();
+            lookAt.TargetOffset = new Vector3(0f, 4f, 0f);   // shuttle in the lower half, the planet above it
+            lookAt.Damping = new Vector2(0.3f, 0.3f);
+            AddNoise(chase, SHAKE_NOISE, 0.12f, 0.6f);
+
+            // Director + Timeline.
+            var directorGo = new GameObject("Director", typeof(PlayableDirector), typeof(AudioSource));
+            directorGo.transform.SetParent(parent, false);
+            var director = directorGo.GetComponent<PlayableDirector>();
+            var audio = directorGo.GetComponent<AudioSource>();
+            audio.playOnAwake = false;
+            audio.spatialBlend = 0f;
+            var timeline = CreateTimeline(director, mainCamera.GetComponent<CinemachineBrain>(), audio, pilot, pilotShake, exterior, chase);
+            director.playableAsset = timeline;
+            director.playOnAwake = false;
+            director.extrapolationMode = DirectorWrapMode.Hold;
+
+            var overlay = BuildCinematicOverlay(parent);
+            var cinematic = parent.gameObject.AddComponent<LaunchCinematic>();
+            SetFields(cinematic, so =>
+            {
+                so.FindProperty("director").objectReferenceValue = director;
+                so.FindProperty("overlay").objectReferenceValue = overlay;
+                so.FindProperty("cameraRig").objectReferenceValue = rig.gameObject;
+                so.FindProperty("hangarDoors").objectReferenceValue = hangarDoors;
+                so.FindProperty("shuttle").objectReferenceValue = shuttle;
+                so.FindProperty("engineFlames").objectReferenceValue = flames;
+                so.FindProperty("starStreaks").objectReferenceValue = streaks;
+                so.FindProperty("exteriorLight").objectReferenceValue = sunGo;
+                so.FindProperty("hud").objectReferenceValue = hud;
+                so.FindProperty("endScene").stringValue = END_SCENE;
+                so.FindProperty("restPosition").vector3Value = SHUTTLE_REST;
+                so.FindProperty("destination").vector3Value = SHUTTLE_DESTINATION;
+            });
+            rig.gameObject.SetActive(false);
+            return cinematic;
+        }
+
+        private static CinemachineCamera CinematicCamera(string name, Transform parent, Vector3 position, Quaternion rotation, float fov, float far)
+        {
+            var go = new GameObject(name);
+            go.transform.SetParent(parent, false);
+            go.transform.SetPositionAndRotation(position, rotation);
+            var cam = go.AddComponent<CinemachineCamera>();
+            var lens = LensSettings.Default;
+            lens.FieldOfView = fov;
+            lens.NearClipPlane = 0.1f;
+            lens.FarClipPlane = far;
+            cam.Lens = lens;
+            // Below the player camera: only the Timeline puts these live, so the first shot blends from the player view.
+            cam.Priority = new PrioritySettings { Enabled = true, Value = -100 };
+            return cam;
+        }
+
+        private static void AddNoise(CinemachineCamera cam, string profilePath, float amplitude, float frequency)
+        {
+            var profile = AssetDatabase.LoadAssetAtPath<NoiseSettings>(profilePath);
+            if (profile == null) throw new System.IO.FileNotFoundException($"Cinemachine noise profile missing: {profilePath}");
+            var noise = cam.gameObject.AddComponent<CinemachineBasicMultiChannelPerlin>();
+            noise.NoiseProfile = profile;
+            noise.AmplitudeGain = amplitude;
+            noise.FrequencyGain = frequency;
+        }
+
+        private static TimelineAsset CreateTimeline(PlayableDirector director, CinemachineBrain brain, AudioSource audio,
+            CinemachineCamera pilot, CinemachineCamera pilotShake, CinemachineCamera exterior, CinemachineCamera chase)
+        {
+            if (brain == null) throw new System.InvalidOperationException("The main camera has no CinemachineBrain.");
+            System.IO.Directory.CreateDirectory(System.IO.Path.GetDirectoryName(TIMELINE_PATH));
+            AssetDatabase.DeleteAsset(TIMELINE_PATH);
+            var timeline = ScriptableObject.CreateInstance<TimelineAsset>();
+            AssetDatabase.CreateAsset(timeline, TIMELINE_PATH);
+
+            var cameras = timeline.CreateTrack<CinemachineTrack>(null, "Cameras");
+            director.SetGenericBinding(cameras, brain);
+            AddShot(cameras, director, pilot, 0f, 5.4f, easeIn: 2.6f);   // ease-in blends from the player's own camera
+            AddShot(cameras, director, pilotShake, 4.4f, 2.6f);           // overlap = 1 s blend into the shaking view
+            AddShot(cameras, director, exterior, 7f, 3.5f);
+            AddShot(cameras, director, chase, 10.5f, 7.5f);
+
+            foreach (var (track, clip, start, volume) in new[]
+                     {
+                         ("Engine", "EngineSpool", 2.6f, 0.8f), ("Doors", "HangarRumble", 3.5f, 0.9f), ("Launch", "LaunchRoar", 7f, 1f),
+                         ("Space", "SpaceRush", 10.3f, 0.8f), ("Sting", "SuccessSting", 13.5f, 0.9f),
+                     })
+            {
+                var audioTrack = timeline.CreateTrack<AudioTrack>(null, "SFX " + track);
+                director.SetGenericBinding(audioTrack, audio);
+                var timelineClip = audioTrack.CreateClip(Level2AssetBuilder.LoadCinematicClip(clip));
+                timelineClip.start = start;
+                var clipSettings = new SerializedObject(timelineClip.asset);
+                var volumeProperty = clipSettings.FindProperty("m_ClipProperties.volume");
+                if (volumeProperty == null) throw new System.InvalidOperationException("AudioPlayableAsset volume field not found.");
+                volumeProperty.floatValue = volume;
+                clipSettings.ApplyModifiedPropertiesWithoutUndo();
+            }
+            EditorUtility.SetDirty(timeline);
+            AssetDatabase.SaveAssets();
+            return timeline;
+        }
+
+        private static void AddShot(CinemachineTrack track, PlayableDirector director, CinemachineCamera cam, float start, float duration,
+            float easeIn = 0f)
+        {
+            var clip = track.CreateClip<CinemachineShot>();
+            clip.displayName = cam.name;
+            clip.start = start;
+            clip.duration = duration;
+            clip.easeInDuration = easeIn;
+            var shot = (CinemachineShot)clip.asset;
+            shot.VirtualCamera.exposedName = GUID.Generate().ToString();
+            director.SetReferenceValue(shot.VirtualCamera.exposedName, cam);
+        }
+
+        /// <summary>Exhaust plumes and lights at the three nozzles (Blender layout mapped to Unity axes).</summary>
+        private static GameObject BuildEngineFlames(Transform shuttle)
+        {
+            var root = Group("EngineFlames", shuttle);
+            var exhaust = MalfunctionBuilder.AdditiveMaterial("M_EngineExhaust", new Color(1f, 2.4f, 4f, 1f), "Smoke.png");
+            foreach (var (nozzle, size) in new[]
+                     {
+                         (new Vector3(-2.15f, 2.05f, -6.2f), 1f), (new Vector3(2.15f, 2.05f, -6.2f), 1f), (new Vector3(0f, 2.25f, -7.5f), 1.25f),
+                     })
+            {
+                var ps = MalfunctionBuilder.CreateParticleSystem("Exhaust", root, exhaust);
+                ps.transform.localPosition = nozzle;
+                ps.transform.localRotation = Quaternion.LookRotation(Vector3.back);
+                var main = ps.main;
+                main.loop = true;
+                main.playOnAwake = true;
+                main.simulationSpace = ParticleSystemSimulationSpace.Local;
+                main.startLifetime = new ParticleSystem.MinMaxCurve(0.18f, 0.3f);
+                main.startSpeed = new ParticleSystem.MinMaxCurve(14f, 20f);
+                main.startSize = new ParticleSystem.MinMaxCurve(0.8f * size, 1.2f * size);
+                main.startColor = new Color(0.6f, 0.9f, 1f, 1f);
+                main.maxParticles = 300;
+                var emission = ps.emission;
+                emission.rateOverTime = 160f;
+                var shape = ps.shape;
+                shape.shapeType = ParticleSystemShapeType.Cone;
+                shape.angle = 4f;
+                shape.radius = 0.3f * size;
+                var sizeOverLife = ps.sizeOverLifetime;
+                sizeOverLife.enabled = true;
+                sizeOverLife.size = new ParticleSystem.MinMaxCurve(1f, AnimationCurve.Linear(0f, 1f, 1f, 0.1f));
+                var light = CreatePointLight("NozzleLight", root, root.TransformPoint(nozzle + Vector3.back * 1.2f), Level2AssetBuilder.ENGINE_CYAN, 6f, 10f);
+                light.shadows = LightShadows.None;
+            }
+            root.gameObject.SetActive(false);
+            return root.gameObject;
+        }
+
+        /// <summary>Stars streaking past: stretched particles flying backwards around the shuttle.</summary>
+        private static GameObject BuildStarStreaks(Transform shuttle)
+        {
+            var ps = MalfunctionBuilder.CreateParticleSystem("StarStreaks", shuttle,
+                MalfunctionBuilder.AdditiveMaterial("M_StarStreak", new Color(2f, 2.3f, 3f, 1f), "Smoke.png"));
+            ps.transform.localPosition = new Vector3(0f, 2f, 140f);
+            var main = ps.main;
+            main.loop = true;
+            main.playOnAwake = true;
+            main.simulationSpace = ParticleSystemSimulationSpace.Local;
+            main.startLifetime = 0.45f;
+            main.startSpeed = 0f;
+            main.startSize = new ParticleSystem.MinMaxCurve(0.15f, 0.35f);
+            main.startColor = new Color(0.85f, 0.92f, 1f, 1f);
+            main.maxParticles = 1500;
+            var emission = ps.emission;
+            emission.rateOverTime = 900f;
+            var shape = ps.shape;
+            shape.shapeType = ParticleSystemShapeType.Box;
+            shape.scale = new Vector3(110f, 70f, 2f);
+            var velocity = ps.velocityOverLifetime;
+            velocity.enabled = true;
+            velocity.space = ParticleSystemSimulationSpace.Local;
+            velocity.x = new ParticleSystem.MinMaxCurve(0f);
+            velocity.y = new ParticleSystem.MinMaxCurve(0f);
+            velocity.z = new ParticleSystem.MinMaxCurve(-480f);
+            var renderer = ps.GetComponent<ParticleSystemRenderer>();
+            renderer.renderMode = ParticleSystemRenderMode.Stretch;
+            renderer.velocityScale = 0.05f;
+            renderer.lengthScale = 2f;
+            ps.gameObject.SetActive(false);
+            return ps.gameObject;
+        }
+
+        /// <summary>The destination: an Earth-like planet ahead of the shuttle's route (backdrop layer, lit by the star light).</summary>
+        private static void BuildEarth(Transform parent)
+        {
+            var exit = SHUTTLE_REST + new Vector3(0f, 5.6f, 62f);
+            var direction = (SHUTTLE_DESTINATION - exit).normalized;
+            var earth = (GameObject)PrefabUtility.InstantiatePrefab(Level2AssetBuilder.LoadModel("SM_Earth"), parent);
+            earth.name = "Earth";
+            earth.transform.SetPositionAndRotation(exit + direction * 5300f + Vector3.up * 350f, Quaternion.Euler(-15f, 30f, 10f));
+            earth.transform.localScale = Vector3.one * EARTH_RADIUS;
+            foreach (var r in earth.GetComponentsInChildren<Renderer>())
+            {
+                r.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+                r.receiveShadows = false;
+            }
+            SpaceBackdropBuilder.Spin(earth, 0f, 0.6f, 0f);
+            SetLayerRecursive(earth, EnsureLayer(SpaceBackdropBuilder.LAYER_NAME));
+        }
+
+        /// <summary>Letterbox bars, skip hint and the MISSION SUCCESS card, drawn under the screen fader.</summary>
+        private static CinematicOverlay BuildCinematicOverlay(Transform parent)
+        {
+            var canvas = UiBuildUtils.CreateCanvas("CinematicOverlay", parent, 900);
+            var top = UiBuildUtils.CreateImage("TopBar", canvas.transform, Color.black).rectTransform;
+            var bottom = UiBuildUtils.CreateImage("BottomBar", canvas.transform, Color.black).rectTransform;
+
+            var hint = UiBuildUtils.CreateText("SkipHint", canvas.transform, "ESC  SKIP", 26f, new Color(0.8f, 0.85f, 0.9f), TextAlignmentOptions.BottomRight);
+            hint.characterSpacing = 6f;
+            hint.rectTransform.anchorMin = new Vector2(0.7f, 0.015f);
+            hint.rectTransform.anchorMax = new Vector2(0.98f, 0.09f);
+            hint.rectTransform.offsetMin = hint.rectTransform.offsetMax = Vector2.zero;
+            var hintGroup = hint.gameObject.AddComponent<CanvasGroup>();
+
+            var card = new GameObject("TitleCard", typeof(RectTransform), typeof(CanvasGroup));
+            card.transform.SetParent(canvas.transform, false);
+            UiBuildUtils.Stretch((RectTransform)card.transform);
+            var shade = UiBuildUtils.CreateImage("Shade", card.transform, new Color(0f, 0.01f, 0.03f, 0.45f));
+            shade.rectTransform.anchorMin = new Vector2(0f, 0.36f);
+            shade.rectTransform.anchorMax = new Vector2(1f, 0.66f);
+            shade.rectTransform.offsetMin = shade.rectTransform.offsetMax = Vector2.zero;
+            var title = UiBuildUtils.CreateText("Title", card.transform, "MISSION SUCCESS", 120f, new Color(0.75f, 0.95f, 1f), TextAlignmentOptions.Center);
+            title.fontStyle = FontStyles.Bold;
+            title.characterSpacing = 18f;
+            title.rectTransform.anchorMin = new Vector2(0f, 0.5f);
+            title.rectTransform.anchorMax = new Vector2(1f, 0.64f);
+            title.rectTransform.offsetMin = title.rectTransform.offsetMax = Vector2.zero;
+            var line = UiBuildUtils.CreateImage("Rule", card.transform, new Color(0.4f, 0.85f, 1f, 0.8f));
+            line.rectTransform.anchorMin = new Vector2(0.36f, 0.493f);
+            line.rectTransform.anchorMax = new Vector2(0.64f, 0.496f);
+            line.rectTransform.offsetMin = line.rectTransform.offsetMax = Vector2.zero;
+            var subtitle = UiBuildUtils.CreateText("Subtitle", card.transform, "Course set for Earth", 46f, new Color(0.85f, 0.9f, 0.95f), TextAlignmentOptions.Center);
+            subtitle.characterSpacing = 10f;
+            subtitle.rectTransform.anchorMin = new Vector2(0f, 0.39f);
+            subtitle.rectTransform.anchorMax = new Vector2(1f, 0.48f);
+            subtitle.rectTransform.offsetMin = subtitle.rectTransform.offsetMax = Vector2.zero;
+            var cardGroup = card.GetComponent<CanvasGroup>();
+            cardGroup.alpha = 0f;
+            cardGroup.blocksRaycasts = false;
+
+            var overlay = canvas.gameObject.AddComponent<CinematicOverlay>();
+            SetFields(overlay, so =>
+            {
+                so.FindProperty("topBar").objectReferenceValue = top;
+                so.FindProperty("bottomBar").objectReferenceValue = bottom;
+                so.FindProperty("skipHint").objectReferenceValue = hintGroup;
+                so.FindProperty("titleCard").objectReferenceValue = cardGroup;
+                so.FindProperty("titleText").objectReferenceValue = title;
+                so.FindProperty("subtitleText").objectReferenceValue = subtitle;
+            });
+            return overlay;
         }
 
         // ---------- Helpers ----------

@@ -30,6 +30,7 @@ namespace Starfall.Combat
         private static AudioClip steamWarning;
         private static AudioClip steamBurst;
         private static float filterState;
+        private static float filterState2;
 
         public static AudioClip BlasterShot => blasterShot ??= Create("BlasterShot", 0.22f, BlasterSample);
         public static AudioClip AlienScreech => alienScreech ??= Create("AlienScreech", 0.7f, ScreechSample);
@@ -52,6 +53,13 @@ namespace Starfall.Combat
         public static AudioClip SteamWarning => steamWarning ??= CreateFiltered("SteamWarning", 0.5f, SteamWarningSample);
         public static AudioClip SteamBurst => steamBurst ??= CreateFiltered("SteamBurst", 1.2f, SteamBurstSample);
 
+        // Cinematic sounds: generated fresh each call; the Level 2 asset builder saves them as WAV files for Timeline.
+        public static AudioClip CreateEngineSpool() => CreateFiltered("EngineSpool", 4.6f, EngineSpoolSample);
+        public static AudioClip CreateHangarRumble() => CreateFiltered("HangarRumble", 4.4f, HangarRumbleSample);
+        public static AudioClip CreateLaunchRoar() => CreateFiltered("LaunchRoar", 5.5f, LaunchRoarSample);
+        public static AudioClip CreateSpaceRush() => CreateFiltered("SpaceRush", 6f, SpaceRushSample);
+        public static AudioClip CreateSuccessSting() => CreateFiltered("SuccessSting", 4.5f, SuccessStingSample);
+
         private delegate float SampleFunc(float t, float progress, System.Random rng);
 
         private static AudioClip Create(string name, float length, SampleFunc sample)
@@ -71,7 +79,8 @@ namespace Starfall.Combat
 
         private static AudioClip CreateFiltered(string name, float length, SampleFunc sample)
         {
-            filterState = 0f;   // the steam samples run a one-pole filter over the noise
+            filterState = 0f;   // the filtered samples run one-pole filters over the noise
+            filterState2 = 0f;
             return Create(name, length, sample);
         }
 
@@ -80,6 +89,12 @@ namespace Starfall.Combat
         {
             filterState += (input - filterState) * cutoff;
             return filterState;
+        }
+
+        private static float LowPass2(float input, float cutoff)
+        {
+            filterState2 += (input - filterState2) * cutoff;
+            return filterState2;
         }
 
         private static float Noise(System.Random rng) => (float)(rng.NextDouble() * 2.0 - 1.0);
@@ -259,6 +274,75 @@ namespace Starfall.Combat
             float body = p < 0.75f ? 1f - p * 0.3f : (1f - p) / 0.25f * 0.775f;
             float flutter = 1f + 0.15f * Mathf.Sin(t * 2f * Mathf.PI * 23f);
             return (roar * 1.3f + noise * 0.25f) * attack * body * flutter * 0.75f;
+        }
+
+        /// <summary>Turbine spinning up: a whine rising from 180 Hz to 1.3 kHz over a growing low rumble.</summary>
+        private static float EngineSpoolSample(float t, float p, System.Random rng)
+        {
+            float rise = p * p * (3f - 2f * p);
+            float phase = 2f * Mathf.PI * (180f * t + (1300f - 180f) * t * p * p * 0.5f);   // approximate integral of the sweep
+            float whine = Mathf.Sin(phase) * 0.22f + Mathf.Sin(phase * 2.01f) * 0.08f + Mathf.Sin(phase * 0.5f) * 0.1f;
+            float rumble = LowPass(Noise(rng), 0.02f + rise * 0.05f) * 3.5f;
+            float pulse = 1f + 0.2f * Mathf.Sin(2f * Mathf.PI * Mathf.Lerp(4f, 30f, rise) * t);
+            float fadeIn = Mathf.Clamp01(t / 0.4f);
+            return (whine * (0.3f + rise) + rumble * (0.2f + rise * 0.8f)) * pulse * fadeIn * 0.6f;
+        }
+
+        /// <summary>Huge doors grinding open: a deep rumble with a clank at the start and the end.</summary>
+        private static float HangarRumbleSample(float t, float p, System.Random rng)
+        {
+            float rumble = LowPass(Noise(rng), 0.015f) * 5f;
+            float grind = LowPass2(Noise(rng), 0.12f) * (0.3f + 0.25f * Mathf.Sin(2f * Mathf.PI * 7f * t));
+            float hum = Mathf.Sin(2f * Mathf.PI * 42f * t) * 0.25f;
+            float body = Mathf.Clamp01(t / 0.3f) * Mathf.Clamp01((1f - p) / 0.15f);
+            float clank = 0f;
+            foreach (float at in new[] { 0.02f, 0.9f })
+            {
+                float d = p - at;
+                if (d > 0f && d < 0.06f) clank += (Mathf.Sin(2f * Mathf.PI * 95f * t) + Noise(rng) * 0.5f) * Mathf.Exp(-d * 90f);
+            }
+            return ((rumble + grind + hum) * body + clank * 0.8f) * 0.6f;
+        }
+
+        /// <summary>Main engines igniting: a hard blast that settles into a roar and fades as the ship leaves.</summary>
+        private static float LaunchRoarSample(float t, float p, System.Random rng)
+        {
+            float noise = Noise(rng);
+            float roar = LowPass(noise, 0.06f) * 3f;
+            float crackle = LowPass2(noise, 0.5f) * (rng.NextDouble() < 0.002 ? 3f : 0.35f);
+            float boom = Mathf.Sin(2f * Mathf.PI * Mathf.Lerp(70f, 35f, Mathf.Clamp01(t)) * t) * Mathf.Exp(-t * 2.5f);
+            float attack = Mathf.Clamp01(t / 0.05f);
+            float body = p < 0.55f ? 1f : Mathf.Pow((1f - p) / 0.45f, 1.5f);
+            return (roar + crackle * 0.5f + boom * 0.8f) * attack * body * 0.7f;
+        }
+
+        /// <summary>Speeding through space: a soft whoosh whose brightness sweeps up and down.</summary>
+        private static float SpaceRushSample(float t, float p, System.Random rng)
+        {
+            float cutoff = 0.03f + 0.25f * Mathf.Sin(p * Mathf.PI);
+            float rush = LowPass(Noise(rng), cutoff) * 1.6f;
+            float hum = Mathf.Sin(2f * Mathf.PI * 55f * t) * 0.12f + Mathf.Sin(2f * Mathf.PI * 82.5f * t) * 0.06f;
+            float env = Mathf.Clamp01(t / 0.2f) * Mathf.Pow(1f - p, 0.8f);
+            return (rush + hum) * env * 0.6f;
+        }
+
+        /// <summary>A warm rising major arpeggio (C-E-G-C) that rings out: the mission-success sting.</summary>
+        private static float SuccessStingSample(float t, float p, System.Random rng)
+        {
+            float[] notes = { 261.63f, 329.63f, 392f, 523.25f };
+            float sum = 0f;
+            for (int i = 0; i < notes.Length; i++)
+            {
+                float start = i * 0.16f;
+                float d = t - start;
+                if (d < 0f) continue;
+                float env = Mathf.Clamp01(d / 0.03f) * Mathf.Exp(-d * 0.9f);
+                float f = notes[i];
+                sum += (Mathf.Sin(2f * Mathf.PI * f * d) + 0.35f * Mathf.Sin(2f * Mathf.PI * f * 2f * d)
+                        + 0.15f * Mathf.Sin(2f * Mathf.PI * f * 3f * d)) * env;
+            }
+            float pad = Mathf.Sin(2f * Mathf.PI * 130.81f * t) * 0.25f * Mathf.Clamp01(t / 0.8f) * (1f - p);
+            return (sum * 0.22f + pad) * 0.8f;
         }
     }
 }
