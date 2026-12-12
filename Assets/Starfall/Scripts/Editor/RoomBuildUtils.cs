@@ -233,7 +233,10 @@ namespace Starfall.EditorTools
             label.fontStyle = FontStyles.Bold;
             label.characterSpacing = 8f;
             label.textWrappingMode = TextWrappingModes.NoWrap;
-            UiBuildUtils.Stretch(label.rectTransform);
+            UiBuildUtils.Stretch(label.rectTransform, 14f);
+            label.enableAutoSizing = true;                 // shrink long labels so they stay inside the plate
+            label.fontSizeMax = fontSize;
+            label.fontSizeMin = fontSize * 0.4f;
 
             var glow = CreatePointLight("SignGlow", go.transform, position + facing * 0.6f, color, 1.6f, 4.5f);
             glow.shadows = LightShadows.None;

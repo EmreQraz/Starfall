@@ -1,25 +1,32 @@
 using System.Collections.Generic;
 using System.Linq;
+using Starfall.Combat;
 using UnityEditor;
 using UnityEngine;
+using UnityEngine.AI;
 using static Starfall.EditorTools.SceneBuildUtils;
 
 namespace Starfall.EditorTools
 {
     /// <summary>
     /// Materials and model import settings for the Blender-made Level 2 art (ArtSource/StarfallLevel2.blend):
-    /// the shuttle engine in the engine bay. Menu: Starfall > Build Level 2 Assets (also run by the Level 2 builder).
+    /// the shuttle engine in the engine bay and the jointed infected crew (Infected prefab).
+    /// Menu: Starfall > Build Level 2 Assets (also run by the Level 2 builder).
     /// </summary>
     public static class Level2AssetBuilder
     {
         public const string ART_ROOT = "Assets/Starfall/Art/Level2";
         public const string MODELS = ART_ROOT + "/Models/";
+        public const string INFECTED_PREFAB_PATH = "Assets/Starfall/Prefabs/Combat/Infected.prefab";
+        private const float INFECTED_HEIGHT = 1.8f;
+        private const float INFECTED_RADIUS = 0.35f;
         private const string MATERIALS = ART_ROOT + "/Materials/";
         private const string LIT_SHADER = "Universal Render Pipeline/Lit";
 
         public static readonly Color ENGINE_CYAN = new Color(0.2f, 0.85f, 1f);
         public static readonly Color FAULT_RED = new Color(1f, 0.15f, 0.08f);
         public static readonly Color FUEL_GREEN = new Color(0.35f, 1f, 0.45f);
+        public static readonly Color INFECTION_GREEN = new Color(0.45f, 1f, 0.2f);
 
         [MenuItem("Starfall/Build Level 2 Assets")]
         public static void Build()
@@ -37,8 +44,112 @@ namespace Starfall.EditorTools
             // Save first: reimporting the models reloads the remapped materials from disk, which would
             // drop unsaved edits such as the _EMISSION keyword.
             AssetDatabase.SaveAssets();
-            RemapModelMaterials(MODELS + "SM_ShuttleEngine.fbx", engine);
+            var infected = new Dictionary<string, Material>
+            {
+                ["M_InfectedSkin"] = Lit("M_InfectedSkin", new Color(0.36f, 0.4f, 0.33f), 0.35f, 0f),
+                ["M_InfectedSuit"] = Lit("M_InfectedSuit", new Color(0.08f, 0.1f, 0.15f), 0.3f, 0.1f),
+                ["M_InfectedStripe"] = Lit("M_InfectedStripe", new Color(0.95f, 0.4f, 0.06f), 0.35f, 0f),
+                ["M_InfectedGrowth"] = Lit("M_InfectedGrowth", new Color(0.1f, 0.17f, 0.07f), 0.75f, 0f),
+                ["M_InfectedGlow"] = Emissive(Lit("M_InfectedGlow", INFECTION_GREEN, 0.5f, 0f), INFECTION_GREEN * 5f),
+                ["M_InfectedGear"] = Lit("M_InfectedGear", new Color(0.18f, 0.19f, 0.21f), 0.55f, 0.6f),
+            };
             AssetDatabase.SaveAssets();
+            RemapModelMaterials(MODELS + "SM_ShuttleEngine.fbx", engine);
+            RemapModelMaterials(MODELS + "SM_Infected.fbx", infected);
+            BuildInfectedPrefab();
+            AssetDatabase.SaveAssets();
+        }
+
+        // ---------- Infected crew ----------
+
+        /// <summary>
+        /// Same structure as the Alien prefab (NavMeshAgent, Health, AlienEnemy behaviour) with the infected
+        /// model and InfectedAnimator; the numbers come from Level2Tuning.
+        /// </summary>
+        private static void BuildInfectedPrefab()
+        {
+            var root = new GameObject("Infected");
+            try
+            {
+                var agent = root.AddComponent<NavMeshAgent>();
+                agent.speed = Level2Tuning.INFECTED_SPEED.y;
+                agent.acceleration = 8f;
+                agent.angularSpeed = 300f;
+                agent.radius = INFECTED_RADIUS;
+                agent.height = INFECTED_HEIGHT;
+                agent.stoppingDistance = 1.5f;   // the reaching arms cover the rest
+                agent.obstacleAvoidanceType = ObstacleAvoidanceType.MedQualityObstacleAvoidance;
+
+                var capsule = root.AddComponent<CapsuleCollider>();
+                capsule.center = new Vector3(0f, INFECTED_HEIGHT / 2f, 0f);
+                capsule.height = INFECTED_HEIGHT;
+                capsule.radius = INFECTED_RADIUS;
+
+                var health = root.AddComponent<Health>();
+                SetFields(health, so => so.FindProperty("maxHealth").floatValue = Level2Tuning.INFECTED_HEALTH);
+
+                var model = (GameObject)PrefabUtility.InstantiatePrefab(LoadModel("SM_Infected"), root.transform);
+                model.transform.localPosition = Vector3.zero;
+                PrefabUtility.UnpackPrefabInstance(model, PrefabUnpackMode.Completely, InteractionMode.AutomatedAction);
+                CombatAssetBuilder.BuildJointHierarchy(model.transform);
+                var animator = root.AddComponent<InfectedAnimator>();
+                SetFields(animator, so =>
+                {
+                    foreach (var (field, joint) in new[]
+                             {
+                                 ("pelvis", "Pelvis"), ("torso", "Torso"), ("head", "Head"), ("jaw", "Jaw"),
+                                 ("upperArmL", "UpperArm_L"), ("foreArmL", "ForeArm_L"),
+                                 ("upperArmR", "UpperArm_R"), ("foreArmR", "ForeArm_R"),
+                                 ("thighL", "Thigh_L"), ("shinL", "Shin_L"), ("thighR", "Thigh_R"), ("shinR", "Shin_R"),
+                             })
+                    {
+                        so.FindProperty(field).objectReferenceValue = CombatAssetBuilder.FindJoint(model.transform, joint);
+                    }
+                    so.FindProperty("walkSpeed").floatValue = Level2Tuning.INFECTED_SPEED.y;
+                });
+
+                var burst = MalfunctionBuilder.CreateParticleSystem("DeathBurst", root.transform,
+                    MalfunctionBuilder.AdditiveMaterial("M_InfectedSpores", new Color(2.5f, 3f, 2f, 1f)));
+                burst.transform.localPosition = new Vector3(0f, 1.2f, 0f);
+                CombatAssetBuilder.ConfigureBurst(burst, INFECTION_GREEN, speed: new Vector2(0.5f, 2f),
+                    size: new Vector2(0.04f, 0.1f), gravity: 0.2f);
+
+                var audio = CombatAssetBuilder.CreateAudioSource(root, spatial: true);
+                var enemy = root.AddComponent<AlienEnemy>();
+                SetFields(enemy, so =>
+                {
+                    so.FindProperty("animator").objectReferenceValue = animator;
+                    so.FindProperty("deathBurst").objectReferenceValue = burst;
+                    so.FindProperty("audioSource").objectReferenceValue = audio;
+                    so.FindProperty("voice").enumValueIndex = (int)EnemyVoice.Infected;
+                    so.FindProperty("attackDamage").floatValue = Level2Tuning.INFECTED_DAMAGE;
+                    so.FindProperty("attackRange").floatValue = Level2Tuning.INFECTED_ATTACK_RANGE;
+                    so.FindProperty("attackCooldown").floatValue = Level2Tuning.INFECTED_ATTACK_COOLDOWN;
+                    so.FindProperty("staggerTime").floatValue = Level2Tuning.INFECTED_STAGGER;
+                    so.FindProperty("corpseTime").floatValue = Level2Tuning.INFECTED_CORPSE_TIME;
+                    so.FindProperty("speedRange").vector2Value = Level2Tuning.INFECTED_SPEED;
+                    so.FindProperty("weaveAmplitude").floatValue = 0.35f;     // a slight drunken sway, no alien zig-zag
+                    so.FindProperty("weaveFrequency").floatValue = 0.35f;
+                    so.FindProperty("dashMultiplier").floatValue = Level2Tuning.INFECTED_LURCH;
+                    so.FindProperty("dashTime").floatValue = 0.7f;
+                    so.FindProperty("dashInterval").vector2Value = new Vector2(3.5f, 6.5f);
+                });
+
+                System.IO.Directory.CreateDirectory(System.IO.Path.GetDirectoryName(INFECTED_PREFAB_PATH));
+                PrefabUtility.SaveAsPrefabAsset(root, INFECTED_PREFAB_PATH, out bool success);
+                if (!success) throw new System.InvalidOperationException($"Failed to save {INFECTED_PREFAB_PATH}");
+            }
+            finally
+            {
+                Object.DestroyImmediate(root);
+            }
+        }
+
+        public static AlienEnemy LoadInfectedPrefab()
+        {
+            var prefab = AssetDatabase.LoadAssetAtPath<GameObject>(INFECTED_PREFAB_PATH);
+            if (prefab == null) throw new System.IO.FileNotFoundException($"Infected prefab missing: {INFECTED_PREFAB_PATH}. Run Build Level 2 Assets.");
+            return prefab.GetComponent<AlienEnemy>();
         }
 
         public static GameObject LoadModel(string name)

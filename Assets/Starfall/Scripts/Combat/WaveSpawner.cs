@@ -1,5 +1,6 @@
 using System;
 using System.Collections;
+using System.Collections.Generic;
 using UnityEngine;
 using UnityEngine.AI;
 using UnityEngine.Events;
@@ -7,8 +8,10 @@ using UnityEngine.Events;
 namespace Starfall.Combat
 {
     /// <summary>
-    /// Spawns waves of aliens at the spawn points once StartWaves() is called (e.g. from the weapon
-    /// locker's OnRepaired). The next wave starts when every alien of the current one is dead.
+    /// Spawns waves of enemies at the spawn points once StartWaves() is called (e.g. from the weapon
+    /// locker's OnRepaired). The next wave starts when every enemy of the current one is dead.
+    /// A ParticleSystem / SfxEmitter under a spawn point plays when an enemy appears there (e.g. a hatch
+    /// bursting open). ResetWaves() removes the living enemies so the encounter can start over.
     /// </summary>
     public class WaveSpawner : MonoBehaviour
     {
@@ -41,6 +44,8 @@ namespace Starfall.Combat
         public string ClearedMessage => clearedMessage;
 
         private Health player;
+        private readonly List<AlienEnemy> alive = new List<AlienEnemy>();
+        private Coroutine routine;
 
         private void Awake()
         {
@@ -54,7 +59,22 @@ namespace Starfall.Combat
         {
             if (HasStarted || alienPrefab == null || spawnPoints.Length == 0) return;
             HasStarted = true;
-            StartCoroutine(RunWaves());
+            routine = StartCoroutine(RunWaves());
+        }
+
+        /// <summary>Stops the waves and removes every living enemy; StartWaves() can run again.</summary>
+        public void ResetWaves()
+        {
+            if (routine != null) StopCoroutine(routine);
+            routine = null;
+            foreach (var enemy in alive.ToArray())
+            {
+                if (enemy != null) Destroy(enemy.gameObject);
+            }
+            alive.Clear();
+            AliveCount = 0;
+            HasStarted = false;
+            IsCleared = false;
         }
 
         private bool PlayerIsDead => player != null && player.IsDead;
@@ -99,9 +119,19 @@ namespace Starfall.Combat
                 Debug.LogWarning($"Spawn point '{point.name}' is not near the NavMesh.", point);
             }
 
-            var alien = Instantiate(alienPrefab, position, point.rotation);
+            var enemy = Instantiate(alienPrefab, position, point.rotation);
             AliveCount++;
-            alien.GetComponent<Health>().Died += () => AliveCount--;
+            alive.Add(enemy);
+            enemy.GetComponent<Health>().Died += () =>
+            {
+                AliveCount--;
+                alive.Remove(enemy);
+            };
+
+            var burst = point.GetComponentInChildren<ParticleSystem>();
+            if (burst != null) burst.Play();
+            var sound = point.GetComponentInChildren<Devices.SfxEmitter>();
+            if (sound != null) sound.Play();
         }
     }
 }

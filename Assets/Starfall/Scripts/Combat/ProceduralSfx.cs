@@ -20,6 +20,13 @@ namespace Starfall.Combat
         private static AudioClip itemPickup;
         private static AudioClip denied;
         private static AudioClip objectiveComplete;
+        private static AudioClip infectedGroan;
+        private static AudioClip infectedSnarl;
+        private static AudioClip infectedHit;
+        private static AudioClip infectedDeath;
+        private static AudioClip buttonClick;
+        private static AudioClip hatchOpen;
+        private static AudioClip alarm;
 
         public static AudioClip BlasterShot => blasterShot ??= Create("BlasterShot", 0.22f, BlasterSample);
         public static AudioClip AlienScreech => alienScreech ??= Create("AlienScreech", 0.7f, ScreechSample);
@@ -31,6 +38,14 @@ namespace Starfall.Combat
         public static AudioClip ItemPickup => itemPickup ??= Create("ItemPickup", 0.45f, PickupSample);
         public static AudioClip Denied => denied ??= Create("Denied", 0.32f, DeniedSample);
         public static AudioClip ObjectiveComplete => objectiveComplete ??= Create("ObjectiveComplete", 0.75f, ObjectiveSample);
+
+        public static AudioClip InfectedGroan => infectedGroan ??= Create("InfectedGroan", 1.3f, GroanSample);
+        public static AudioClip InfectedSnarl => infectedSnarl ??= Create("InfectedSnarl", 0.55f, SnarlSample);
+        public static AudioClip InfectedHit => infectedHit ??= Create("InfectedHit", 0.22f, GruntSample);
+        public static AudioClip InfectedDeath => infectedDeath ??= Create("InfectedDeath", 1.3f, InfectedDeathSample);
+        public static AudioClip ButtonClick => buttonClick ??= Create("ButtonClick", 0.18f, ClickSample);
+        public static AudioClip HatchOpen => hatchOpen ??= Create("HatchOpen", 0.9f, HatchSample);
+        public static AudioClip Alarm => alarm ??= Create("Alarm", 1.6f, AlarmSample);
 
         private delegate float SampleFunc(float t, float progress, System.Random rng);
 
@@ -138,6 +153,74 @@ namespace Starfall.Combat
             float click = (p < 0.04f || (p > 0.78f && p < 0.83f)) ? Noise(rng) * 0.9f : 0f;
             float whine = p > 0.15f && p < 0.7f ? Mathf.Sin(2f * Mathf.PI * Mathf.Lerp(600f, 900f, p) * t) * 0.12f : 0f;
             return click + whine;
+        }
+
+        /// <summary>Slow, wet, human groan: a low voice with a wobbling pitch, breath noise and a rasp.</summary>
+        private static float GroanSample(float t, float p, System.Random rng)
+        {
+            float freq = 95f + Mathf.Sin(p * Mathf.PI) * 35f + Mathf.Sin(t * 2f * Mathf.PI * 5.5f) * 8f;
+            float voice = Mathf.Sin(2f * Mathf.PI * freq * t) * 0.5f + Mathf.Sin(2f * Mathf.PI * freq * 2.02f * t) * 0.25f
+                          + Square(freq * 0.5f * t) * 0.08f;
+            float rasp = Noise(rng) * (0.12f + 0.1f * Mathf.Abs(Mathf.Sin(t * 2f * Mathf.PI * 31f)));
+            float envelope = Mathf.Sin(Mathf.Clamp01(p * 1.1f) * Mathf.PI) * (0.8f + 0.2f * Mathf.Sin(t * 13f));
+            return (voice + rasp) * envelope * 0.7f;
+        }
+
+        /// <summary>Short rising snarl before a lunge.</summary>
+        private static float SnarlSample(float t, float p, System.Random rng)
+        {
+            float freq = Mathf.Lerp(130f, 260f, p) + Mathf.Sin(t * 2f * Mathf.PI * 40f) * 25f;
+            float tone = Square(freq * t) * 0.25f + Mathf.Sin(2f * Mathf.PI * freq * 1.5f * t) * 0.2f;
+            return (tone + Noise(rng) * 0.3f) * Mathf.Sin(p * Mathf.PI) * 0.75f;
+        }
+
+        /// <summary>Dull grunt of a body taking a hit.</summary>
+        private static float GruntSample(float t, float p, System.Random rng)
+        {
+            float tone = Mathf.Sin(2f * Mathf.PI * Mathf.Lerp(150f, 90f, p) * t);
+            float thud = Mathf.Sin(2f * Mathf.PI * 60f * t) * Mathf.Exp(-p * 10f);
+            return (tone * 0.5f + thud * 0.5f + Noise(rng) * 0.25f) * Mathf.Pow(1f - p, 1.3f);
+        }
+
+        /// <summary>A falling, choking moan that ends in a body hitting the floor.</summary>
+        private static float InfectedDeathSample(float t, float p, System.Random rng)
+        {
+            float moan = 0f;
+            if (p < 0.75f)
+            {
+                float k = p / 0.75f;
+                float freq = Mathf.Lerp(160f, 55f, k) + Mathf.Sin(t * 2f * Mathf.PI * 9f) * 10f;
+                moan = (Mathf.Sin(2f * Mathf.PI * freq * t) * 0.5f + Noise(rng) * 0.2f * k) * (1f - k);
+            }
+            float thudT = p - 0.78f;
+            float thud = thudT > 0f ? (Mathf.Sin(2f * Mathf.PI * 55f * thudT) * 0.9f + Noise(rng) * 0.4f) * Mathf.Exp(-thudT * 25f) : 0f;
+            return (moan + thud) * 0.8f;
+        }
+
+        /// <summary>Hard plastic click with a short electronic beep.</summary>
+        private static float ClickSample(float t, float p, System.Random rng)
+        {
+            float click = p < 0.08f ? Noise(rng) * (1f - p / 0.08f) : 0f;
+            float beep = p > 0.25f && p < 0.85f ? Mathf.Sin(2f * Mathf.PI * 1500f * t) * 0.3f : 0f;
+            return (click + beep) * 0.8f;
+        }
+
+        /// <summary>Pneumatic hiss that ends with a latch clunk.</summary>
+        private static float HatchSample(float t, float p, System.Random rng)
+        {
+            float hiss = Noise(rng) * 0.35f * Mathf.Sin(Mathf.Clamp01(p / 0.7f) * Mathf.PI);
+            float clunkT = p - 0.72f;
+            float clunk = clunkT > 0f ? (Mathf.Sin(2f * Mathf.PI * 140f * clunkT) + Noise(rng) * 0.4f) * Mathf.Exp(-clunkT * 30f) : 0f;
+            return (hiss + clunk * 0.7f) * 0.8f;
+        }
+
+        /// <summary>Two-tone lockdown klaxon.</summary>
+        private static float AlarmSample(float t, float p, System.Random rng)
+        {
+            float freq = Mathf.Repeat(p * 4f, 1f) < 0.5f ? 660f : 520f;
+            float tone = Square(freq * t) * 0.18f + Mathf.Sin(2f * Mathf.PI * freq * t) * 0.25f;
+            float edge = Mathf.Min(1f, Mathf.Min(p, 1f - p) * 30f);
+            return tone * edge * 0.7f;
         }
     }
 }

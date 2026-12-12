@@ -5,18 +5,24 @@ using UnityEngine.AI;
 
 namespace Starfall.Combat
 {
+    public enum EnemyVoice
+    {
+        Alien,
+        Infected
+    }
+
     /// <summary>
-    /// Alien behaviour: screeches on spawn, then hunts the player over the NavMesh. While far away it
-    /// weaves from side to side and now and then dashes forward; each alien has its own speed. Close up
-    /// it winds up a claw swipe and deals damage at the moment of the slash. AlienAnimator does the visuals.
+    /// Enemy behaviour (aliens and infected crew): plays its spawn animation, then hunts the player over the
+    /// NavMesh. While far away it weaves from side to side and now and then dashes (or lurches) forward; each
+    /// enemy has its own speed. Close up it winds up an attack and deals damage at the moment the blow lands.
+    /// Hits can stagger it, which also interrupts a wind-up. An EnemyAnimator does the visuals and sets the
+    /// spawn and wind-up timing.
     /// </summary>
     [RequireComponent(typeof(NavMeshAgent), typeof(Health))]
     public class AlienEnemy : MonoBehaviour
     {
         private const float REPATH_INTERVAL = 0.2f;
-        private const float SPAWN_SCREECH_TIME = 0.8f;
-        private const float SLASH_DELAY = 0.22f;       // wind-up before the claws connect
-        private const float DESTROY_DELAY = 3f;
+        private const float SINK_TIME = 1.4f;
         private const float TURN_SPEED = 7f;
         private const float WEAVE_MIN_DISTANCE = 6f;
         private const float NAVMESH_SNAP = 2f;
@@ -26,6 +32,11 @@ namespace Starfall.Combat
         [SerializeField] private float attackRange = 2.4f;
         [SerializeField] private float attackCooldown = 1.2f;
         [SerializeField] private string playerTag = "Player";
+        [Tooltip("Seconds a hit stops the enemy (0 = only slows it). A stagger also cancels an attack wind-up.")]
+        [SerializeField] private float staggerTime;
+        [Tooltip("Seconds the body lies on the floor before it sinks away.")]
+        [SerializeField] private float corpseTime = 1.6f;
+        [SerializeField] private EnemyVoice voice = EnemyVoice.Alien;
 
         [Header("Movement")]
         [SerializeField] private Vector2 speedRange = new Vector2(2.7f, 3.7f);
@@ -36,7 +47,7 @@ namespace Starfall.Combat
         [SerializeField] private Vector2 dashInterval = new Vector2(2.5f, 5f);
 
         [Header("References")]
-        [SerializeField] private AlienAnimator animator;
+        [SerializeField] private EnemyAnimator animator;
         [SerializeField] private ParticleSystem deathBurst;
         [SerializeField] private AudioSource audioSource;
 
@@ -50,6 +61,11 @@ namespace Starfall.Combat
         private float nextDash;
         private float dashUntil;
         private float activeAt;
+        private float staggerUntil;
+        private Coroutine attackRoutine;
+        private bool attackLanded;
+
+        public event System.Action<AlienEnemy> Removed;
 
         private void Awake()
         {
@@ -81,14 +97,14 @@ namespace Starfall.Combat
 
         private void Start()
         {
-            activeAt = Time.time + SPAWN_SCREECH_TIME;
-            nextDash = Time.time + Random.Range(dashInterval.x, dashInterval.y);
+            activeAt = Time.time + (animator != null ? animator.SpawnDuration : 0.8f);
+            nextDash = activeAt + Random.Range(dashInterval.x, dashInterval.y);
             if (agent.isOnNavMesh) agent.isStopped = true;
-            if (animator != null) animator.Screech();
+            if (animator != null) animator.Spawn();
             if (audioSource != null)
             {
                 audioSource.pitch = Random.Range(0.85f, 1.15f);
-                audioSource.PlayOneShot(ProceduralSfx.AlienScreech);
+                audioSource.PlayOneShot(voice == EnemyVoice.Infected ? ProceduralSfx.InfectedGroan : ProceduralSfx.AlienScreech);
             }
         }
 
@@ -97,7 +113,7 @@ namespace Starfall.Combat
             if (health.IsDead || !agent.isOnNavMesh) return;
 
             bool hasTarget = target != null && !target.IsDead;
-            agent.isStopped = !hasTarget || Time.time < activeAt;
+            agent.isStopped = !hasTarget || Time.time < activeAt || Time.time < staggerUntil;
             if (!hasTarget) return;
 
             Vector3 toTarget = target.transform.position - transform.position;
@@ -120,7 +136,8 @@ namespace Starfall.Combat
                     1f - Mathf.Exp(-TURN_SPEED * Time.deltaTime));
             }
 
-            if (distance <= attackRange && Time.time >= nextAttack && Time.time >= activeAt) StartCoroutine(Attack());
+            bool ready = Time.time >= nextAttack && Time.time >= activeAt && Time.time >= staggerUntil;
+            if (distance <= attackRange && ready) attackRoutine = StartCoroutine(Attack());
         }
 
         private void UpdateSpeed(float distance)
@@ -152,20 +169,44 @@ namespace Starfall.Combat
         private IEnumerator Attack()
         {
             nextAttack = Time.time + attackCooldown;
+            attackLanded = false;
             if (animator != null) animator.Attack();
-            yield return new WaitForSeconds(SLASH_DELAY);
+            if (voice == EnemyVoice.Infected && audioSource != null) audioSource.PlayOneShot(ProceduralSfx.InfectedSnarl, 0.8f);
+            yield return new WaitForSeconds(animator != null ? animator.AttackHitDelay : 0.22f);
 
+            attackRoutine = null;
             if (health.IsDead || target == null) yield break;
             Vector3 offset = target.transform.position - transform.position;
             offset.y = 0f;
-            if (offset.magnitude <= attackRange * 1.25f) target.TakeDamage(attackDamage, transform.position);
+            if (offset.magnitude <= attackRange * 1.25f)
+            {
+                attackLanded = true;
+                target.TakeDamage(attackDamage, transform.position);
+            }
         }
+
+        /// <summary>True if the last attack hit the player (for tests and tuning).</summary>
+        public bool LastAttackLanded => attackLanded;
 
         private void HandleDamaged(float amount, Vector3 point)
         {
             if (animator != null) animator.Hit();
             agent.velocity *= 0.3f;   // brief stagger
-            if (audioSource != null) audioSource.PlayOneShot(ProceduralSfx.AlienHit);
+            if (staggerTime > 0f)
+            {
+                staggerUntil = Time.time + staggerTime;
+                if (attackRoutine != null)
+                {
+                    // Interrupted mid wind-up: the blow never lands and the enemy can try again soon.
+                    StopCoroutine(attackRoutine);
+                    attackRoutine = null;
+                    nextAttack = Mathf.Min(nextAttack, staggerUntil + 0.3f);
+                }
+            }
+            if (audioSource != null)
+            {
+                audioSource.PlayOneShot(voice == EnemyVoice.Infected ? ProceduralSfx.InfectedHit : ProceduralSfx.AlienHit);
+            }
         }
 
         private void HandleDied()
@@ -180,7 +221,7 @@ namespace Starfall.Combat
             if (audioSource != null)
             {
                 audioSource.pitch = Random.Range(0.9f, 1.1f);
-                audioSource.PlayOneShot(ProceduralSfx.AlienDeath);
+                audioSource.PlayOneShot(voice == EnemyVoice.Infected ? ProceduralSfx.InfectedDeath : ProceduralSfx.AlienDeath);
             }
             StartCoroutine(SinkAndDestroy());
         }
@@ -188,15 +229,16 @@ namespace Starfall.Combat
         /// <summary>Lies on the floor for a moment, then sinks through it and is removed.</summary>
         private IEnumerator SinkAndDestroy()
         {
-            const float LIE_TIME = 1.6f;
             const float SINK_SPEED = 0.6f;
-            yield return new WaitForSeconds(LIE_TIME);
-            for (float t = 0f; t < DESTROY_DELAY - LIE_TIME; t += Time.deltaTime)
+            yield return new WaitForSeconds(corpseTime);
+            for (float t = 0f; t < SINK_TIME; t += Time.deltaTime)
             {
                 transform.position += Vector3.down * SINK_SPEED * Time.deltaTime;
                 yield return null;
             }
             Destroy(gameObject);
         }
+
+        private void OnDestroy() => Removed?.Invoke(this);
     }
 }

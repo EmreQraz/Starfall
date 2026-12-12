@@ -120,7 +120,7 @@ namespace Starfall.EditorTools
         }
 
         /// <summary>Child joint -> parent joint. The FBX holds the parts flat, each with its origin on its joint.</summary>
-        private static readonly (string joint, string parent)[] ALIEN_JOINTS =
+        internal static readonly (string joint, string parent)[] ALIEN_JOINTS =
         {
             ("Torso", "Pelvis"), ("Head", "Torso"), ("Jaw", "Head"),
             ("UpperArm_L", "Torso"), ("ForeArm_L", "UpperArm_L"), ("UpperArm_R", "Torso"), ("ForeArm_R", "UpperArm_R"),
@@ -131,7 +131,7 @@ namespace Starfall.EditorTools
         /// Parents the flat parts into a skeleton here instead of in Blender: the FBX exporter's axis baking
         /// only stays clean for top-level objects, and this keeps every joint's rest rotation at identity.
         /// </summary>
-        private static void BuildJointHierarchy(Transform model)
+        internal static void BuildJointHierarchy(Transform model)
         {
             foreach (var (joint, parent) in ALIEN_JOINTS)
             {
@@ -159,13 +159,13 @@ namespace Starfall.EditorTools
             return animator;
         }
 
-        private static Transform FindJoint(Transform root, string jointName)
+        internal static Transform FindJoint(Transform root, string jointName)
         {
             foreach (var t in root.GetComponentsInChildren<Transform>(true))
             {
                 if (t.name == jointName) return t;
             }
-            throw new System.InvalidOperationException($"Alien model has no joint '{jointName}'. Re-export SM_Alien.fbx.");
+            throw new System.InvalidOperationException($"Model '{root.name}' has no joint '{jointName}'. Re-export it from Blender.");
         }
 
         public static AlienEnemy LoadAlienPrefab()
@@ -274,7 +274,7 @@ namespace Starfall.EditorTools
 
         // ---------- Shared helpers ----------
 
-        private static void ConfigureBurst(ParticleSystem ps, Color color, Vector2 speed, Vector2 size, float gravity)
+        internal static void ConfigureBurst(ParticleSystem ps, Color color, Vector2 speed, Vector2 size, float gravity)
         {
             var main = ps.main;
             main.playOnAwake = false;
@@ -295,7 +295,7 @@ namespace Starfall.EditorTools
             fade.color = MalfunctionBuilder.FadeOut(Color.white, color);
         }
 
-        private static AudioSource CreateAudioSource(GameObject go, bool spatial)
+        internal static AudioSource CreateAudioSource(GameObject go, bool spatial)
         {
             var audio = go.AddComponent<AudioSource>();
             audio.playOnAwake = false;

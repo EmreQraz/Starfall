@@ -1,5 +1,6 @@
 using System.Collections.Generic;
 using System.Linq;
+using Starfall.Combat;
 using Starfall.Devices;
 using Starfall.Items;
 using Starfall.Level;
@@ -83,7 +84,7 @@ namespace Starfall.EditorTools
             var env = Group("Environment");
 
             var doors = BuildEngineBay(Group("EngineBay", env));
-            var room1 = BuildRoom1(Group("Room1", env));
+            var room1Door = BuildRoom1(Group("Room1", env));
             var room2 = BuildRoom2(Group("Room2", env));
             var room3 = BuildRoom3(Group("Room3", env));
             BuildArrival(Group("Arrival", env));
@@ -108,7 +109,7 @@ namespace Starfall.EditorTools
             var faults = BuildFaults(Group("Faults"), engine, tracker);
 
             var items = Group("Items");
-            AddItem(ItemKind.Hammer, items, room1.Center(PICKUP_HOVER_Y), tracker, "hammer");
+            BuildRoom1Encounter(Group("Room1Encounter"), room1Door, items, tracker);
             AddItem(ItemKind.Wrench, items, new Vector3(ROOM2.x0 + 3f, PICKUP_HOVER_Y, ROOM2.Center().z), tracker, "wrench");
             AddItem(ItemKind.FuelCell, items, room3, tracker, "fuel");
 
@@ -334,17 +335,21 @@ namespace Starfall.EditorTools
             return tracker;
         }
 
-        private static ItemPickup AddItem(ItemKind kind, Transform parent, Vector3 position, ObjectiveTracker tracker, string objective)
+        private static ItemPickup AddItem(ItemKind kind, Transform parent, Vector3 position, ObjectiveTracker tracker, string objective,
+            Quaternion? rotation = null, bool droppable = false)
         {
-            var pickup = ItemAssetBuilder.CreatePickup(kind, parent, position, Quaternion.identity, droppable: false);
+            var pickup = ItemAssetBuilder.CreatePickup(kind, parent, position, rotation ?? Quaternion.identity, droppable);
             UnityEventTools.AddStringPersistentListener(pickup.OnPickedUp, tracker.Complete, objective);
             return pickup;
         }
 
         // ---------- Rooms ----------
 
-        /// <summary>ROOM 1: an 8 m high storage room west of the hub. Returns its floor rectangle.</summary>
-        private static RoomRect BuildRoom1(Transform parent)
+        /// <summary>
+        /// ROOM 1: an 8 m high storage room west of the hub, with its own door that seals behind the player
+        /// during the quarantine fight. Returns that door's sensor.
+        /// </summary>
+        private static AutoDoor BuildRoom1(Transform parent)
         {
             Place("Corridor_Test_01", parent, new Vector3(-8f, 0f, 12f), 0f, name: "Corridor_Room1");
             Place("Light_Corridor_01", parent, new Vector3(-5f, 4f, 15f), 90f);
@@ -353,8 +358,224 @@ namespace Starfall.EditorTools
             EmergencyLight(parent, new Vector3(ROOM1.X1, 3.1f, 8f), 180f, 10f);
             PlaceCrate(parent, new Vector3(-25f, 0f, 9f), 15f);
             PlaceCrate(parent, new Vector3(-13.5f, 0f, 22f), 70f);
+            PlaceCrate(parent, new Vector3(-14f, 0f, 9f), 40f);
             TameLights(parent.gameObject);
-            return ROOM1;
+            var door = BuildDoor("Door_Room1Inner", parent, ROOM1, Side.East, 1);
+            return AddAutoDoor(door, ROOM1.CellCenter(Side.East, 1, 2f), Side.East);
+        }
+
+        // ---------- ROOM 1 encounter ----------
+
+        private static readonly Vector3[] ROOM1_SPAWNS =
+        {
+            new Vector3(-23f, 0f, 11f), new Vector3(-24.5f, 0f, 18.5f), new Vector3(-18.5f, 0f, 21f),
+        };
+        private static readonly Vector3 ROOM1_BUTTON = new Vector3(-28f, 0f, 12.6f);   // on the west wall's inner face
+        private static readonly Vector3 ROOM1_HATCH = new Vector3(-28f, 0f, 16.2f);
+
+        /// <summary>
+        /// Walking into ROOM 1 seals its door and infected crew climb out of floor hatches (WaveSpawner).
+        /// Clearing them unlocks the HATCH RELEASE button; pressing it opens the supply hatch, which throws
+        /// out the hammer, and lifts the lockdown. Dying during the fight resets it (RoomEncounter).
+        /// </summary>
+        private static void BuildRoom1Encounter(Transform parent, AutoDoor room1Door, Transform items, ObjectiveTracker tracker)
+        {
+            var dark = Level2AssetBuilder.Lit("M_PanelDark", new Color(0.07f, 0.075f, 0.085f), 0.45f, 0.6f);
+            var stripe = Level2AssetBuilder.Lit("M_PanelStripe", ROOM1_COLOR, 0.4f, 0.2f);
+            var spawnGlow = Level2AssetBuilder.Emissive(
+                Level2AssetBuilder.Lit("M_HatchGlow", Level2AssetBuilder.INFECTION_GREEN, 0.5f, 0f), Level2AssetBuilder.INFECTION_GREEN * 2.5f);
+            var spores = MalfunctionBuilder.AdditiveMaterial("M_InfectedSpores", new Color(2.5f, 3f, 2f, 1f));
+
+            // Floor hatches the infected climb out of.
+            var points = new List<Transform>();
+            for (int i = 0; i < ROOM1_SPAWNS.Length; i++)
+            {
+                var point = Group($"SpawnHatch_{i + 1}", parent);
+                point.SetPositionAndRotation(ROOM1_SPAWNS[i], Quaternion.LookRotation(ROOM1.Center() - ROOM1_SPAWNS[i]));
+                Block(PrimitiveType.Cube, point, new Vector3(0f, 0.012f, 0f), new Vector3(1.4f, 0.02f, 1.4f), dark);
+                for (int s = -1; s <= 1; s++)
+                {
+                    Block(PrimitiveType.Cube, point, new Vector3(s * 0.38f, 0.024f, 0f), new Vector3(0.08f, 0.01f, 1.1f), spawnGlow);
+                }
+                var light = CreatePointLight("HatchGlow", point, point.position + Vector3.up * 0.4f, Level2AssetBuilder.INFECTION_GREEN, 0.5f, 2.5f);
+                light.shadows = LightShadows.None;
+                var burst = MalfunctionBuilder.CreateParticleSystem("SporeBurst", point, spores);
+                burst.transform.localPosition = Vector3.up * 0.1f;
+                CombatAssetBuilder.ConfigureBurst(burst, Level2AssetBuilder.INFECTION_GREEN, speed: new Vector2(1f, 3f),
+                    size: new Vector2(0.05f, 0.14f), gravity: 0.4f);
+                AddSfx(point.gameObject, SfxEmitter.Sound.HatchOpen, 0.8f);
+                points.Add(point);
+            }
+
+            var spawner = new GameObject("Room1Spawner").AddComponent<WaveSpawner>();
+            spawner.transform.SetParent(parent, false);
+            SetFields(spawner, so =>
+            {
+                so.FindProperty("alienPrefab").objectReferenceValue = Level2AssetBuilder.LoadInfectedPrefab();
+                SetObjectArray(so.FindProperty("spawnPoints"), points.Cast<Object>().ToList());
+                var waves = so.FindProperty("waveSizes");
+                waves.arraySize = Level2Tuning.ROOM1_WAVES.Length;
+                for (int i = 0; i < Level2Tuning.ROOM1_WAVES.Length; i++) waves.GetArrayElementAtIndex(i).intValue = Level2Tuning.ROOM1_WAVES[i];
+                so.FindProperty("firstWaveDelay").floatValue = Level2Tuning.ROOM1_FIRST_DELAY;
+                so.FindProperty("spawnInterval").floatValue = Level2Tuning.ROOM1_SPAWN_INTERVAL;
+                so.FindProperty("healOnWaveCleared").floatValue = Level2Tuning.ROOM1_HEAL_ON_CLEAR;
+                so.FindProperty("clearedMessage").stringValue = "Press the HATCH RELEASE button";
+            });
+
+            // Red rotating-style lockdown lights, on only during the fight.
+            var lockdown = Group("LockdownLights", parent);
+            foreach (var position in new[] { new Vector3(-19f, 6.5f, 9f), new Vector3(-19f, 6.5f, 21f) })
+            {
+                var light = CreatePointLight("LockdownLight", lockdown, position, new Color(1f, 0.08f, 0.05f), 6f, 16f);
+                light.shadows = LightShadows.None;
+                var flicker = light.gameObject.AddComponent<FlickeringLight>();
+                SetFields(flicker, so =>
+                {
+                    so.FindProperty("flickerSpeed").floatValue = 3f;
+                    so.FindProperty("minIntensity").floatValue = 0.05f;
+                    so.FindProperty("blackoutChancePerSecond").floatValue = 0f;
+                });
+            }
+            lockdown.gameObject.SetActive(false);
+
+            var button = BuildWallButton(parent, ROOM1_BUTTON);
+            var (hatchDoor, hammerSpot) = BuildSupplyHatch(parent, ROOM1_HATCH, dark, stripe);
+            var hammer = AddItem(ItemKind.Hammer, items, hammerSpot.position, tracker, "hammer", hammerSpot.rotation, droppable: true);
+            var hatchSfx = AddSfx(hatchDoor.gameObject, SfxEmitter.Sound.HatchOpen, 1f);
+            UnityEventTools.AddVoidPersistentListener(hatchDoor.OnOpened, hammer.Drop);
+
+            var trigger = new GameObject("Room1EncounterTrigger", typeof(BoxCollider));
+            trigger.transform.SetParent(parent, false);
+            trigger.transform.position = new Vector3(-20f, 2f, 15f);
+            var box = trigger.GetComponent<BoxCollider>();
+            box.isTrigger = true;
+            box.size = new Vector3(14f, 4f, 16f);   // x -27..-13: the player is well inside before the door seals
+            var alarm = AddSfx(trigger, SfxEmitter.Sound.Alarm, 0.7f, spatial: false);
+            var encounter = trigger.AddComponent<RoomEncounter>();
+            SetFields(encounter, so =>
+            {
+                so.FindProperty("spawner").objectReferenceValue = spawner;
+                so.FindProperty("sealedDoor").objectReferenceValue = room1Door;
+                so.FindProperty("alarm").objectReferenceValue = alarm;
+                SetObjectArray(so.FindProperty("lockdownObjects"), new Object[] { lockdown.gameObject });
+            });
+
+            UnityEventTools.AddVoidPersistentListener(encounter.OnCleared, button.Enable);
+            UnityEventTools.AddVoidPersistentListener(button.OnPressed, hatchDoor.Open);
+            UnityEventTools.AddVoidPersistentListener(button.OnPressed, hatchSfx.Play);
+            UnityEventTools.AddVoidPersistentListener(button.OnPressed, encounter.Finish);
+        }
+
+        /// <summary>A wall-mounted push button with a status lamp and a sign, facing east (into ROOM 1).</summary>
+        private static PressButton BuildWallButton(Transform parent, Vector3 wallPoint)
+        {
+            var root = Group("HatchReleaseButton", parent);
+            root.SetPositionAndRotation(wallPoint, Quaternion.Euler(0f, 90f, 0f));
+            var dark = Level2AssetBuilder.Lit("M_PanelDark", new Color(0.07f, 0.075f, 0.085f), 0.45f, 0.6f);
+            var stripe = Level2AssetBuilder.Lit("M_PanelStripe", ROOM1_COLOR, 0.4f, 0.2f);
+            var capMat = Level2AssetBuilder.Lit("M_ButtonCap", new Color(0.85f, 0.1f, 0.06f), 0.6f, 0.1f);
+            var lampMat = Level2AssetBuilder.Emissive(Level2AssetBuilder.Lit("M_ButtonLamp", Color.white, 0.6f, 0f), Color.white);
+
+            Block(PrimitiveType.Cube, root, new Vector3(0f, 1.35f, 0.05f), new Vector3(0.6f, 0.8f, 0.1f), dark);
+            Block(PrimitiveType.Cube, root, new Vector3(0f, 1.77f, 0.05f), new Vector3(0.62f, 0.05f, 0.11f), stripe);
+            Block(PrimitiveType.Cube, root, new Vector3(0f, 0.93f, 0.05f), new Vector3(0.62f, 0.05f, 0.11f), stripe);
+            Block(PrimitiveType.Cylinder, root, new Vector3(0f, 1.3f, 0.11f), new Vector3(0.3f, 0.02f, 0.3f), dark, new Vector3(90f, 0f, 0f));
+            var cap = Block(PrimitiveType.Cylinder, root, new Vector3(0f, 1.3f, 0.14f), new Vector3(0.22f, 0.035f, 0.22f), capMat, new Vector3(90f, 0f, 0f));
+            var lamp = Block(PrimitiveType.Sphere, root, new Vector3(0f, 1.62f, 0.11f), Vector3.one * 0.08f, lampMat);
+            var light = CreatePointLight("StatusLight", root, root.TransformPoint(new Vector3(0f, 1.62f, 0.35f)), Color.red, 1.5f, 3f);
+            light.shadows = LightShadows.None;
+
+            var box = root.gameObject.AddComponent<BoxCollider>();
+            box.center = new Vector3(0f, 1.35f, 0.1f);
+            box.size = new Vector3(0.65f, 0.85f, 0.2f);
+            var audio = root.gameObject.AddComponent<AudioSource>();
+            audio.playOnAwake = false;
+            audio.spatialBlend = 1f;
+            audio.maxDistance = 15f;
+
+            var button = root.gameObject.AddComponent<PressButton>();
+            SetFields(button, so =>
+            {
+                so.FindProperty("label").stringValue = "Press HATCH RELEASE";
+                so.FindProperty("lockedPrompt").stringValue = "Locked: lockdown active";
+                so.FindProperty("lockedBanner").stringValue = "LOCKDOWN ACTIVE\n<size=60%>Eliminate the infected crew first</size>";
+                so.FindProperty("cap").objectReferenceValue = cap;
+                so.FindProperty("pressOffset").vector3Value = new Vector3(0f, 0f, -0.045f);
+                so.FindProperty("statusLight").objectReferenceValue = light;
+                so.FindProperty("statusRenderer").objectReferenceValue = lamp.GetComponent<Renderer>();
+                so.FindProperty("audioSource").objectReferenceValue = audio;
+            });
+            BuildSign("Sign_HatchRelease", parent, "HATCH RELEASE", root.TransformPoint(new Vector3(0f, 2.1f, 0.03f)), root.forward,
+                ROOM1_COLOR, width: 2.0f, height: 0.4f, fontSize: 56f);
+            return button;
+        }
+
+        /// <summary>
+        /// A wall supply hatch (open box with a sliding front panel) facing east. Returns its door and the spot
+        /// inside where the droppable hammer waits; the hammer's local +Z (throw direction) points into the room.
+        /// </summary>
+        private static (Door door, Transform itemSpot) BuildSupplyHatch(Transform parent, Vector3 wallPoint, Material dark, Material stripe)
+        {
+            var root = Group("SupplyHatch", parent);
+            root.SetPositionAndRotation(wallPoint, Quaternion.Euler(0f, 90f, 0f));
+            const float W = 1.0f, H = 0.8f, D = 0.45f, Y = 1.55f;
+            Block(PrimitiveType.Cube, root, new Vector3(0f, Y, 0.02f), new Vector3(W, H, 0.04f), dark);                     // back
+            Block(PrimitiveType.Cube, root, new Vector3(0f, Y + H / 2f, D / 2f), new Vector3(W, 0.05f, D), dark);          // top
+            Block(PrimitiveType.Cube, root, new Vector3(0f, Y - H / 2f, D / 2f), new Vector3(W, 0.05f, D), dark);          // bottom
+            Block(PrimitiveType.Cube, root, new Vector3(-W / 2f, Y, D / 2f), new Vector3(0.05f, H, D), dark);             // sides
+            Block(PrimitiveType.Cube, root, new Vector3(W / 2f, Y, D / 2f), new Vector3(0.05f, H, D), dark);
+            Block(PrimitiveType.Cube, root, new Vector3(0f, Y + H / 2f + 0.05f, D), new Vector3(W + 0.06f, 0.06f, 0.06f), stripe);
+            var panel = Block(PrimitiveType.Cube, root, new Vector3(0f, Y, D), new Vector3(W - 0.08f, H - 0.06f, 0.04f), stripe);
+            var interior = CreatePointLight("InteriorLight", root, root.TransformPoint(new Vector3(0f, Y + 0.25f, 0.2f)), new Color(1f, 0.85f, 0.6f), 0.8f, 1.5f);
+            interior.shadows = LightShadows.None;
+
+            var door = root.gameObject.AddComponent<Door>();
+            SetFields(door, so =>
+            {
+                var leaves = so.FindProperty("leaves");
+                leaves.arraySize = 1;
+                leaves.GetArrayElementAtIndex(0).FindPropertyRelative("transform").objectReferenceValue = panel;
+                leaves.GetArrayElementAtIndex(0).FindPropertyRelative("openOffset").vector3Value = new Vector3(0f, -(H - 0.02f), 0f);   // slides down, clear of the sign
+                so.FindProperty("duration").floatValue = 0.55f;
+            });
+            BuildSign("Sign_SupplyHatch", parent, "SUPPLY HATCH", root.TransformPoint(new Vector3(0f, Y + H / 2f + 0.35f, 0.03f)), root.forward,
+                ROOM1_COLOR, width: 2.0f, height: 0.4f, fontSize: 56f);
+
+            var spot = Group("ItemSpot", root);
+            spot.localPosition = new Vector3(0f, Y - 0.1f, D * 0.5f);
+            spot.localRotation = Quaternion.identity;
+            return (door, spot);
+        }
+
+        /// <summary>A decorative primitive without a collider (walls and floor already block the player).</summary>
+        private static Transform Block(PrimitiveType type, Transform parent, Vector3 localPosition, Vector3 localScale, Material material,
+            Vector3? localEuler = null)
+        {
+            var go = GameObject.CreatePrimitive(type);
+            Object.DestroyImmediate(go.GetComponent<Collider>());
+            go.name = type.ToString();
+            go.transform.SetParent(parent, false);
+            go.transform.localPosition = localPosition;
+            go.transform.localRotation = Quaternion.Euler(localEuler ?? Vector3.zero);
+            go.transform.localScale = localScale;
+            go.GetComponent<Renderer>().sharedMaterial = material;
+            return go.transform;
+        }
+
+        private static SfxEmitter AddSfx(GameObject go, SfxEmitter.Sound sound, float volume, bool spatial = true)
+        {
+            var audio = go.AddComponent<AudioSource>();
+            audio.playOnAwake = false;
+            audio.spatialBlend = spatial ? 1f : 0f;
+            audio.minDistance = 2f;
+            audio.maxDistance = 25f;
+            var emitter = go.AddComponent<SfxEmitter>();
+            SetFields(emitter, so =>
+            {
+                so.FindProperty("sound").enumValueIndex = (int)sound;
+                so.FindProperty("volume").floatValue = volume;
+            });
+            return emitter;
         }
 
         /// <summary>ROOM 2: long and high, a pit between the entry ledge (west) and the far ledge (east).</summary>

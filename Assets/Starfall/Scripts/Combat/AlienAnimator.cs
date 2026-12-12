@@ -8,7 +8,7 @@ namespace Starfall.Combat
     /// speed and turns, the head tracks the player with lag and random twitches, and attack, hit and
     /// death poses are blended in. Signs follow Unity's axes: +X pitch tips a limb's tip backwards/down.
     /// </summary>
-    public class AlienAnimator : MonoBehaviour
+    public class AlienAnimator : EnemyAnimator
     {
         private const float STRIDE_LENGTH = 1.1f;      // metres per full walk cycle
         private const float ATTACK_TIME = 0.45f;
@@ -36,8 +36,6 @@ namespace Starfall.Combat
         [SerializeField] private float turnLean = 0.08f;   // degrees of roll per degree/second of turning
         [SerializeField] private float headLookSpeed = 6f;
         [SerializeField] private Color hitFlashColor = Color.white;
-
-        public Transform LookTarget { get; set; }
 
         private Vector3 pelvisRest;
         private Vector3 lastPosition;
@@ -71,18 +69,23 @@ namespace Starfall.Combat
             ScheduleTwitch();
         }
 
-        public void Attack() => attackTimer = ATTACK_TIME;
+        public override float SpawnDuration => 0.8f;
+        public override float AttackHitDelay => 0.22f;
+
+        public override void Attack() => attackTimer = ATTACK_TIME;
+
+        public override void Spawn() => Screech();
 
         public void Screech() => screechTimer = SCREECH_TIME;
 
-        public void Hit()
+        public override void Hit()
         {
             hitKick = 1f;
             flashTimer = 0.1f;
             SetFlash(true);
         }
 
-        public void Die()
+        public override void Die()
         {
             deathTimer = 0f;
             SetFlash(false);
