@@ -32,26 +32,26 @@ namespace Starfall.Combat
         private static float filterState;
         private static float filterState2;
 
-        public static AudioClip BlasterShot => blasterShot ??= Create("BlasterShot", 0.22f, BlasterSample);
-        public static AudioClip AlienScreech => alienScreech ??= Create("AlienScreech", 0.7f, ScreechSample);
-        public static AudioClip AlienHit => alienHit ??= Create("AlienHit", 0.12f, HitSample);
-        public static AudioClip AlienDeath => alienDeath ??= Create("AlienDeath", 0.9f, DeathSample);
-        public static AudioClip PlayerHurt => playerHurt ??= Create("PlayerHurt", 0.25f, HurtSample);
-        public static AudioClip Reload => reload ??= Create("Reload", 0.5f, ReloadSample);
-        public static AudioClip Clank => clank ??= Create("Clank", 0.35f, ClankSample);
-        public static AudioClip ItemPickup => itemPickup ??= Create("ItemPickup", 0.45f, PickupSample);
-        public static AudioClip Denied => denied ??= Create("Denied", 0.32f, DeniedSample);
-        public static AudioClip ObjectiveComplete => objectiveComplete ??= Create("ObjectiveComplete", 0.75f, ObjectiveSample);
+        public static AudioClip BlasterShot => Cached(ref blasterShot, () => Create("BlasterShot", 0.22f, BlasterSample));
+        public static AudioClip AlienScreech => Cached(ref alienScreech, () => Create("AlienScreech", 0.7f, ScreechSample));
+        public static AudioClip AlienHit => Cached(ref alienHit, () => Create("AlienHit", 0.12f, HitSample));
+        public static AudioClip AlienDeath => Cached(ref alienDeath, () => Create("AlienDeath", 0.9f, DeathSample));
+        public static AudioClip PlayerHurt => Cached(ref playerHurt, () => Create("PlayerHurt", 0.25f, HurtSample));
+        public static AudioClip Reload => Cached(ref reload, () => Create("Reload", 0.5f, ReloadSample));
+        public static AudioClip Clank => Cached(ref clank, () => Create("Clank", 0.35f, ClankSample));
+        public static AudioClip ItemPickup => Cached(ref itemPickup, () => Create("ItemPickup", 0.45f, PickupSample));
+        public static AudioClip Denied => Cached(ref denied, () => Create("Denied", 0.32f, DeniedSample));
+        public static AudioClip ObjectiveComplete => Cached(ref objectiveComplete, () => Create("ObjectiveComplete", 0.75f, ObjectiveSample));
 
-        public static AudioClip InfectedGroan => infectedGroan ??= Create("InfectedGroan", 1.3f, GroanSample);
-        public static AudioClip InfectedSnarl => infectedSnarl ??= Create("InfectedSnarl", 0.55f, SnarlSample);
-        public static AudioClip InfectedHit => infectedHit ??= Create("InfectedHit", 0.22f, GruntSample);
-        public static AudioClip InfectedDeath => infectedDeath ??= Create("InfectedDeath", 1.3f, InfectedDeathSample);
-        public static AudioClip ButtonClick => buttonClick ??= Create("ButtonClick", 0.18f, ClickSample);
-        public static AudioClip HatchOpen => hatchOpen ??= Create("HatchOpen", 0.9f, HatchSample);
-        public static AudioClip Alarm => alarm ??= Create("Alarm", 1.6f, AlarmSample);
-        public static AudioClip SteamWarning => steamWarning ??= CreateFiltered("SteamWarning", 0.5f, SteamWarningSample);
-        public static AudioClip SteamBurst => steamBurst ??= CreateFiltered("SteamBurst", 1.2f, SteamBurstSample);
+        public static AudioClip InfectedGroan => Cached(ref infectedGroan, () => Create("InfectedGroan", 1.3f, GroanSample));
+        public static AudioClip InfectedSnarl => Cached(ref infectedSnarl, () => Create("InfectedSnarl", 0.55f, SnarlSample));
+        public static AudioClip InfectedHit => Cached(ref infectedHit, () => Create("InfectedHit", 0.22f, GruntSample));
+        public static AudioClip InfectedDeath => Cached(ref infectedDeath, () => Create("InfectedDeath", 1.3f, InfectedDeathSample));
+        public static AudioClip ButtonClick => Cached(ref buttonClick, () => Create("ButtonClick", 0.18f, ClickSample));
+        public static AudioClip HatchOpen => Cached(ref hatchOpen, () => Create("HatchOpen", 0.9f, HatchSample));
+        public static AudioClip Alarm => Cached(ref alarm, () => Create("Alarm", 1.6f, AlarmSample));
+        public static AudioClip SteamWarning => Cached(ref steamWarning, () => CreateFiltered("SteamWarning", 0.5f, SteamWarningSample));
+        public static AudioClip SteamBurst => Cached(ref steamBurst, () => CreateFiltered("SteamBurst", 1.2f, SteamBurstSample));
 
         // Cinematic sounds: generated fresh each call; the Level 2 asset builder saves them as WAV files for Timeline.
         public static AudioClip CreateEngineSpool() => CreateFiltered("EngineSpool", 4.6f, EngineSpoolSample);
@@ -61,6 +61,13 @@ namespace Starfall.Combat
         public static AudioClip CreateSuccessSting() => CreateFiltered("SuccessSting", 4.5f, SuccessStingSample);
 
         private delegate float SampleFunc(float t, float progress, System.Random rng);
+
+        // Unity's == null (not ??=): with domain reload off, the statics outlive the clips destroyed when Play Mode exits.
+        private static AudioClip Cached(ref AudioClip slot, System.Func<AudioClip> create)
+        {
+            if (slot == null) slot = create();
+            return slot;
+        }
 
         private static AudioClip Create(string name, float length, SampleFunc sample)
         {
