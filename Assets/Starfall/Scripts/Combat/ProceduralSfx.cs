@@ -27,6 +27,9 @@ namespace Starfall.Combat
         private static AudioClip buttonClick;
         private static AudioClip hatchOpen;
         private static AudioClip alarm;
+        private static AudioClip steamWarning;
+        private static AudioClip steamBurst;
+        private static float filterState;
 
         public static AudioClip BlasterShot => blasterShot ??= Create("BlasterShot", 0.22f, BlasterSample);
         public static AudioClip AlienScreech => alienScreech ??= Create("AlienScreech", 0.7f, ScreechSample);
@@ -46,6 +49,8 @@ namespace Starfall.Combat
         public static AudioClip ButtonClick => buttonClick ??= Create("ButtonClick", 0.18f, ClickSample);
         public static AudioClip HatchOpen => hatchOpen ??= Create("HatchOpen", 0.9f, HatchSample);
         public static AudioClip Alarm => alarm ??= Create("Alarm", 1.6f, AlarmSample);
+        public static AudioClip SteamWarning => steamWarning ??= CreateFiltered("SteamWarning", 0.5f, SteamWarningSample);
+        public static AudioClip SteamBurst => steamBurst ??= CreateFiltered("SteamBurst", 1.2f, SteamBurstSample);
 
         private delegate float SampleFunc(float t, float progress, System.Random rng);
 
@@ -62,6 +67,19 @@ namespace Starfall.Combat
             var clip = AudioClip.Create(name, count, 1, SAMPLE_RATE, false);
             clip.SetData(data, 0);
             return clip;
+        }
+
+        private static AudioClip CreateFiltered(string name, float length, SampleFunc sample)
+        {
+            filterState = 0f;   // the steam samples run a one-pole filter over the noise
+            return Create(name, length, sample);
+        }
+
+        /// <summary>One-pole low-pass: smaller cutoff = darker, softer noise.</summary>
+        private static float LowPass(float input, float cutoff)
+        {
+            filterState += (input - filterState) * cutoff;
+            return filterState;
         }
 
         private static float Noise(System.Random rng) => (float)(rng.NextDouble() * 2.0 - 1.0);
@@ -221,6 +239,26 @@ namespace Starfall.Combat
             float tone = Square(freq * t) * 0.18f + Mathf.Sin(2f * Mathf.PI * freq * t) * 0.25f;
             float edge = Mathf.Min(1f, Mathf.Min(p, 1f - p) * 30f);
             return tone * edge * 0.7f;
+        }
+
+        /// <summary>Pressure building up: a thin hiss rising in volume and brightness, with valve ticks.</summary>
+        private static float SteamWarningSample(float t, float p, System.Random rng)
+        {
+            float noise = Noise(rng);
+            float hiss = noise - LowPass(noise, Mathf.Lerp(0.05f, 0.4f, p));   // high-passed: thin and sharp
+            float tick = Mathf.Repeat(t, 0.11f) < 0.004f ? Noise(rng) * 0.6f : 0f;
+            return (hiss * 0.5f * p * p + tick * (1f - p)) * 0.9f;
+        }
+
+        /// <summary>A pressure valve venting: a hard burst that settles into a roaring hiss and fades out.</summary>
+        private static float SteamBurstSample(float t, float p, System.Random rng)
+        {
+            float noise = Noise(rng);
+            float roar = LowPass(noise, 0.35f);
+            float attack = Mathf.Clamp01(t / 0.03f);
+            float body = p < 0.75f ? 1f - p * 0.3f : (1f - p) / 0.25f * 0.775f;
+            float flutter = 1f + 0.15f * Mathf.Sin(t * 2f * Mathf.PI * 23f);
+            return (roar * 1.3f + noise * 0.25f) * attack * body * flutter * 0.75f;
         }
     }
 }

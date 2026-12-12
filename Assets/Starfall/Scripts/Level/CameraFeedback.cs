@@ -31,6 +31,7 @@ namespace Starfall.Level
         private float shakeTime;
         private float shakeDuration;
         private float seed;
+        private Quaternion appliedRoll = Quaternion.identity;   // FirstPersonController only rewrites the pitch on mouse input
 
         /// <summary>Shakes the player camera; amplitude in metres (0.03 light .. 0.12 heavy).</summary>
         public static void Shake(float amplitude, float duration)
@@ -80,15 +81,18 @@ namespace Starfall.Level
             dip += dipVelocity * dt;
 
             Vector3 offset = Vector3.up * dip;
+            var roll = Quaternion.identity;
             if (shakeTime > 0f)
             {
                 shakeTime -= dt;
                 float strength = shakeAmplitude * Mathf.Clamp01(shakeTime / shakeDuration);
                 float t = Time.time * 28f + seed;
                 offset += new Vector3(Mathf.PerlinNoise(t, 0f) - 0.5f, Mathf.PerlinNoise(0f, t) - 0.5f, 0f) * (2f * strength);
-                float roll = (Mathf.PerlinNoise(t, t) - 0.5f) * strength * 40f;
-                cameraTarget.localRotation *= Quaternion.Euler(0f, 0f, roll);
+                roll = Quaternion.Euler(0f, 0f, (Mathf.PerlinNoise(t, t) - 0.5f) * strength * 40f);
             }
+            // Remove last frame's roll before applying this frame's, so it never accumulates.
+            cameraTarget.localRotation = cameraTarget.localRotation * Quaternion.Inverse(appliedRoll) * roll;
+            appliedRoll = roll;
             cameraTarget.localPosition = restPosition + offset;
         }
     }

@@ -25,5 +25,10 @@ namespace Starfall.EditorTools
         public const float ROOM1_FIRST_DELAY = 1.2f;
         public const float ROOM1_SPAWN_INTERVAL = 1.6f;
         public const float ROOM1_HEAL_ON_CLEAR = 30f;
+
+        // ---- Steam vents (ROOM 3) ----
+        // 15 damage per hit: a careless run through all five rows costs most of the player's health.
+        // Per-vent timing (idle / phase) is laid out row by row in Level2SceneBuilder.BuildRoom3Vents.
+        public const float STEAM_DAMAGE = 15f;
     }
 }

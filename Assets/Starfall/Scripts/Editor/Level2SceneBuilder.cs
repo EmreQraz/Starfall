@@ -102,6 +102,7 @@ namespace Starfall.EditorTools
             spawn.SetPositionAndRotation(new Vector3(22f, 0.1f, 4f), Quaternion.Euler(0f, -20f, 0f));
             capsule.AddComponent<PlatformRider>();
             capsule.AddComponent<CameraFeedback>();
+            capsule.AddComponent<PlayerImpulse>();
             var respawn = capsule.AddComponent<PlayerRespawn>();
             SetFields(respawn, so => so.FindProperty("startPoint").objectReferenceValue = spawn);
             AddCheckpoint("Checkpoint_EngineBay", env, HUB.Center(2f), new Vector3(29f, 4f, 29f), spawn);
@@ -117,7 +118,13 @@ namespace Starfall.EditorTools
             UnityEventTools.AddVoidPersistentListener(wrench.OnPickedUp, bridge.Open);
             UnityEventTools.AddStringPersistentListener(wrench.OnPickedUp, tracker.Announce,
                 "MAINTENANCE BRIDGE EXTENDED\n<size=60%>Take the bridge back to the engine bay</size>");
-            AddItem(ItemKind.FuelCell, items, room3, tracker, "fuel");
+            var fuel = AddItem(ItemKind.FuelCell, items, room3, tracker, "fuel");
+            foreach (var vent in BuildRoom3Vents(Group("Room3Vents")))
+            {
+                UnityEventTools.AddVoidPersistentListener(fuel.OnPickedUp, vent.Shutdown);
+            }
+            UnityEventTools.AddStringPersistentListener(fuel.OnPickedUp, tracker.Announce,
+                "VENT PRESSURE RELEASED\n<size=60%>The way back is clear</size>");
 
             var manager = new GameObject("LevelManager").AddComponent<LevelManager>();
             SetFields(manager, so =>
@@ -726,6 +733,173 @@ namespace Starfall.EditorTools
             SetFields(mover, so => so.FindProperty("startPhase").floatValue = phase);
             var glow = CreatePointLight("UnderGlow", platform, platform.position + Vector3.down * 0.8f, ROOM2_COLOR, 2f, 4f);
             glow.shadows = LightShadows.None;
+        }
+
+        // ---------- ROOM 3 steam vents ----------
+
+        private const float ROOM3_WEST = 11.2f;    // inner faces of the corridor walls (measured)
+        private const float ROOM3_EAST = 18.8f;
+        private static readonly Vector3 BACK_TO_ENTRY = Vector3.forward;   // the corridor runs south from the hub
+
+        /// <summary>
+        /// Five rows of steam vents down the ROOM 3 corridor, easy to hard: one floor vent you can walk around,
+        /// a wall jet to time, three floor vents taking turns, two wall jets in turn and a full-width curtain.
+        /// Every vent warns 0.5 s before it fires. Checkpoints at the entry and halfway.
+        /// </summary>
+        private static List<SteamVent> BuildRoom3Vents(Transform parent)
+        {
+            var vents = new List<SteamVent>();
+            var grateMat = Level2AssetBuilder.Emissive(Level2AssetBuilder.Lit("M_VentGlow", new Color(0.2f, 0.1f, 0.05f), 0.5f, 0.3f),
+                new Color(1f, 0.45f, 0.1f) * 0.15f);
+            var frameMat = Level2AssetBuilder.Lit("M_PanelDark", new Color(0.07f, 0.075f, 0.085f), 0.45f, 0.6f);
+
+            // Row 1: a single floor vent in the middle; walk around it.
+            vents.Add(FloorVent(parent, new Vector3(15f, 0f, -10f), 2.0f, 0f, grateMat, frameMat));
+            // Row 2: a jet across the corridor from the west wall.
+            vents.Add(WallVent(parent, new Vector3(ROOM3_WEST, 0f, -16f), Vector3.right, 2.2f, 0f, grateMat, frameMat));
+            // Row 3: three floor vents covering the width, firing in turn.
+            for (int i = 0; i < 3; i++)
+            {
+                vents.Add(FloorVent(parent, new Vector3(12.65f + i * 2.35f, 0f, -22f), 1.8f, i / 3f, grateMat, frameMat));
+            }
+            // Row 4: two wall jets from opposite walls, alternating.
+            vents.Add(WallVent(parent, new Vector3(ROOM3_WEST, 0f, -27.3f), Vector3.right, 1.6f, 0f, grateMat, frameMat));
+            vents.Add(WallVent(parent, new Vector3(ROOM3_EAST, 0f, -29f), Vector3.left, 1.6f, 0.5f, grateMat, frameMat));
+            // Row 5: a curtain of floor vents firing together; wait for the gap.
+            for (int i = 0; i < 3; i++)
+            {
+                vents.Add(FloorVent(parent, new Vector3(12.65f + i * 2.35f, 0f, -35f), 2.4f, 0.5f, grateMat, frameMat, burst: 1.3f));
+            }
+
+            var entry = Group("Spawn_Room3Entry", parent);
+            entry.SetPositionAndRotation(new Vector3(15f, 0.1f, -4.5f), Quaternion.Euler(0f, 180f, 0f));
+            AddCheckpoint("Checkpoint_Room3Entry", parent, new Vector3(15f, 2f, -5f), new Vector3(7.6f, 4f, 3f), entry);
+            var mid = Group("Spawn_Room3Mid", parent);
+            mid.SetPositionAndRotation(new Vector3(15f, 0.1f, -24.6f), Quaternion.Euler(0f, 180f, 0f));
+            AddCheckpoint("Checkpoint_Room3Mid", parent, new Vector3(15f, 2f, -24.6f), new Vector3(7.6f, 4f, 1.6f), mid);
+
+            BuildSign("Sign_Room3Hint", parent, "STEAM VENTS: CROSS WHEN DARK", new Vector3(15f, 3.3f, -6.5f), Vector3.forward,
+                ROOM3_COLOR, width: 4.2f, height: 0.55f, fontSize: 70f);
+            return vents;
+        }
+
+        private static SteamVent FloorVent(Transform parent, Vector3 position, float idle, float phase, Material grateMat, Material frameMat,
+            float burst = 1f)
+        {
+            var root = Group("FloorVent", parent);
+            root.position = position;
+            Block(PrimitiveType.Cube, root, new Vector3(0f, 0.012f, 0f), new Vector3(1.6f, 0.02f, 1.6f), frameMat);
+            var grate = Block(PrimitiveType.Cube, root, new Vector3(0f, 0.024f, 0f), new Vector3(1.3f, 0.01f, 1.3f), grateMat);
+            for (int i = -2; i <= 2; i++)
+            {
+                Block(PrimitiveType.Cube, root, new Vector3(i * 0.26f, 0.032f, 0f), new Vector3(0.06f, 0.01f, 1.3f), frameMat);   // grate bars
+            }
+            var vent = AddVent(root, Vector3.up, new Vector3(0f, 1.6f, 0f), new Vector3(2.4f, 3.2f, 1.8f), grate,
+                BACK_TO_ENTRY * 5f + Vector3.up * 3f, idle, phase, burst, jetSpeed: new Vector2(7f, 10f), jetRadius: 0.55f);
+            return vent;
+        }
+
+        private static SteamVent WallVent(Transform parent, Vector3 wallPoint, Vector3 direction, float idle, float phase, Material grateMat,
+            Material frameMat)
+        {
+            var root = Group("WallVent", parent);
+            root.SetPositionAndRotation(wallPoint + Vector3.up * 1f, Quaternion.LookRotation(direction));
+            Block(PrimitiveType.Cube, root, new Vector3(0f, 0f, 0.05f), new Vector3(1.5f, 1.2f, 0.1f), frameMat);
+            var grate = Block(PrimitiveType.Cube, root, new Vector3(0f, 0f, 0.11f), new Vector3(1.2f, 0.9f, 0.02f), grateMat);
+            for (int i = -2; i <= 2; i++)
+            {
+                Block(PrimitiveType.Cube, root, new Vector3(0f, i * 0.18f, 0.13f), new Vector3(1.2f, 0.05f, 0.02f), frameMat);
+            }
+            float width = ROOM3_EAST - ROOM3_WEST;
+            var vent = AddVent(root, Vector3.forward, new Vector3(0f, 0f, width / 2f), new Vector3(1.5f, 1.6f, width), grate,
+                direction * 5f + BACK_TO_ENTRY * 3f + Vector3.up * 1.5f, idle, phase, 1f, jetSpeed: new Vector2(11f, 14f), jetRadius: 0.4f);
+            return vent;
+        }
+
+        /// <summary>Burst volume, steam and wisp particles, warning light and sound on a vent root.</summary>
+        private static SteamVent AddVent(Transform root, Vector3 localJet, Vector3 volumeCenter, Vector3 volumeSize, Transform grate,
+            Vector3 knockback, float idle, float phase, float burst, Vector2 jetSpeed, float jetRadius)
+        {
+            var box = root.gameObject.AddComponent<BoxCollider>();
+            box.isTrigger = true;
+            box.center = volumeCenter;
+            box.size = volumeSize;
+
+            var smoke = MalfunctionBuilder.SmokeMaterial();
+            var steam = MalfunctionBuilder.CreateParticleSystem("Steam", root, smoke);
+            steam.transform.localPosition = localJet * 0.1f;
+            steam.transform.localRotation = Quaternion.LookRotation(localJet);
+            var main = steam.main;
+            main.playOnAwake = false;
+            main.loop = true;
+            main.startLifetime = new ParticleSystem.MinMaxCurve(0.35f, 0.6f);
+            main.startSpeed = new ParticleSystem.MinMaxCurve(jetSpeed.x, jetSpeed.y);
+            main.startSize = new ParticleSystem.MinMaxCurve(0.6f, 1.1f);
+            main.startRotation = new ParticleSystem.MinMaxCurve(0f, Mathf.PI * 2f);
+            main.startColor = new Color(1f, 1f, 1f, 0.8f);
+            main.maxParticles = 600;
+            main.gravityModifier = -0.05f;
+            var emission = steam.emission;
+            emission.rateOverTime = 240f;
+            var shape = steam.shape;
+            shape.shapeType = ParticleSystemShapeType.Cone;
+            shape.angle = 7f;
+            shape.radius = jetRadius;
+            var size = steam.sizeOverLifetime;
+            size.enabled = true;
+            size.size = new ParticleSystem.MinMaxCurve(1f, AnimationCurve.Linear(0f, 0.7f, 1f, 3.2f));
+            var fade = steam.colorOverLifetime;
+            fade.enabled = true;
+            fade.color = MalfunctionBuilder.FadeOut(Color.white, Color.white);
+            var drag = steam.limitVelocityOverLifetime;
+            drag.enabled = true;
+            drag.limit = 2.5f;
+            drag.dampen = 0.12f;
+
+            var wisps = MalfunctionBuilder.CreateParticleSystem("Wisps", root, smoke);
+            wisps.transform.localPosition = localJet * 0.1f;
+            wisps.transform.localRotation = Quaternion.LookRotation(localJet);
+            var wm = wisps.main;
+            wm.playOnAwake = false;
+            wm.loop = true;
+            wm.startLifetime = new ParticleSystem.MinMaxCurve(0.6f, 1f);
+            wm.startSpeed = new ParticleSystem.MinMaxCurve(0.6f, 1.4f);
+            wm.startSize = new ParticleSystem.MinMaxCurve(0.15f, 0.3f);
+            wm.startColor = new Color(0.9f, 0.9f, 0.95f, 0.35f);
+            wm.maxParticles = 60;
+            var we = wisps.emission;
+            we.rateOverTime = 30f;
+            var ws = wisps.shape;
+            ws.shapeType = ParticleSystemShapeType.Cone;
+            ws.angle = 20f;
+            ws.radius = jetRadius;
+            var wf = wisps.colorOverLifetime;
+            wf.enabled = true;
+            wf.color = MalfunctionBuilder.FadeOut(Color.white, Color.white);
+
+            var light = CreatePointLight("WarningLight", root, root.TransformPoint(localJet * 0.5f), new Color(1f, 0.45f, 0.1f), 0f, 4.5f);
+            light.shadows = LightShadows.None;
+            var audio = root.gameObject.AddComponent<AudioSource>();
+            audio.playOnAwake = false;
+            audio.spatialBlend = 1f;
+            audio.minDistance = 2f;
+            audio.maxDistance = 22f;
+
+            var vent = root.gameObject.AddComponent<SteamVent>();
+            SetFields(vent, so =>
+            {
+                so.FindProperty("idleTime").floatValue = idle;
+                so.FindProperty("burstTime").floatValue = burst;
+                so.FindProperty("phase").floatValue = phase;
+                so.FindProperty("damage").floatValue = Level2Tuning.STEAM_DAMAGE;
+                so.FindProperty("knockback").vector3Value = knockback;
+                so.FindProperty("steam").objectReferenceValue = steam;
+                so.FindProperty("wisps").objectReferenceValue = wisps;
+                so.FindProperty("warningLight").objectReferenceValue = light;
+                so.FindProperty("grate").objectReferenceValue = grate.GetComponent<Renderer>();
+                so.FindProperty("audioSource").objectReferenceValue = audio;
+            });
+            return vent;
         }
 
         /// <summary>ROOM 3: a long corridor running south from the hub. Returns the fuel cell position.</summary>

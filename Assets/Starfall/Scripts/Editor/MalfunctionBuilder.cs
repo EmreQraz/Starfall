@@ -171,7 +171,7 @@ namespace Starfall.EditorTools
             return material;
         }
 
-        private static Material SmokeMaterial()
+        internal static Material SmokeMaterial()
         {
             var material = ParticleMaterial("M_Smoke", "Smoke.png");
             material.SetFloat("_Blend", 0f);   // alpha
