@@ -28,7 +28,7 @@ Assets/Starfall/
   Scripts/
     Interaction/  IInteractable, IBlockedInteractable, PlayerInteractor, PlayerControlLock
     Items/        ItemData (ScriptableObject), PlayerInventory, ItemPickup
-    Questions/    QuestionData (ScriptableObject)
+    Questions/    QuestionData (ScriptableObject), QuestionPool (random pick + shuffle)
     Devices/      RepairableDevice, Door, AutoDoor, FlickeringLight, SparkEmitter, PressButton, SfxEmitter,
                   MovingPlatform, SteamVent
     Combat/       Health, Weapon, WeaponPickup, AlienEnemy, EnemyAnimator, AlienAnimator, InfectedAnimator,
@@ -41,10 +41,9 @@ Assets/Starfall/
                   IntroSlideshow, KenBurns, BlinkingGraphic, CombatHud, PauseMenu, HudBanner, ObjectiveListUI
     Editor/       Scene/prefab builders + UiBuildUtils, SceneBuildUtils, StationBuildUtils, RoomBuildUtils,
                   Level2Tuning (every Level 2 gameplay number)
-  Data/Questions/ L1_D1_Q1_IfElse, L1_D1_Q2_And, L1_D2_Q3_Assignment, L1_D2_Q4_Float,
-                  TR_D1_Q1_Equality, TR_D1_Q2_WhileLoop,
-                  L2_D1_Q1_ForLoop, L2_D1_Q2_ArrayIndex, L2_D2_Q1_Parameters, L2_D2_Q2_ReturnValue,
-                  L2_D3_Q1_Or, L2_D3_Q2_Break
+  Data/Questions/ 36 questions, 6 per device (pool = name prefix): L1_D1_* (if/else, logic), L1_D2_* (variables,
+                  types), TR_D1_* (comparison, while), L2_D1_* (for, arrays), L2_D2_* (functions),
+                  L2_D3_* (||, break, continue)
   Data/Items/     Item_Hammer, Item_Wrench, Item_FuelCell (created by ItemAssetBuilder)
   Scenes/         MainMenu, Intro, Level1, Transit (+ Transit_NavMesh.asset), Level2 (+ Level2_NavMesh.asset)
   Scenes/Sandbox/ Sandbox_Items (test room for the item systems, not in Build Settings)
@@ -112,7 +111,13 @@ Scene changes always go through `ScreenFader.LoadScene(name)`, which fades both 
 
 ### Questions
 - `QuestionData` (menu *Create → Starfall/Question*): question text, 4 options, correct index and
-  explanation. Rich text is allowed (code is colored with `<color=#7FDBFF>`).
+  explanation. Rich text is allowed (code is colored with `<color=#7FDBFF>`). Options must not refer to each other
+  by letter ("both A and B"), because their order is shuffled.
+- **Random questions**: each `RepairableDevice` has a `questionPool` (every question on its topic) and
+  `questionsPerRepair` (2). When the scene starts it picks that many at random (`QuestionPool.Pick`), so every
+  playthrough asks a different set. `QuestionPanel` also shuffles the answer order each time a question is shown.
+  The builders fill the pool from the asset names (`StationBuildUtils.QuestionsWithPrefix("L2_D1_")`): to add a question,
+  create `L2_D1_Q7_Something` and rerun the scene builder.
 - `QuestionPanel.Open(title, questions, completed, cancelled)`: asks the questions in order.
   - Wrong answer: red header, the explanation and "Try again".
   - Correct answer: "Continue"; on the last question the device's `finishLabel` (default "Finish repair",
@@ -271,7 +276,8 @@ run if the open scene has unsaved changes.
 
 ## Making a new level
 
-1. Write the `QuestionData` assets in `Data/Questions/` (naming `L{level}_D{device}_Q{n}_{Topic}`).
+1. Write the `QuestionData` assets in `Data/Questions/` (naming `L{level}_D{device}_Q{n}_{Topic}`), at least
+   `questionsPerRepair` per device; more make the playthroughs more varied.
 2. Create the scene: copy `Level1SceneBuilder` as a starting point, or build it by hand. It needs:
    - `PlayerCapsule` with `PlayerInteractor`, `PlayerControlLock` and `MouseSensitivityApplier`
    - the `StarfallHUD` prefab (QuestionPanel + prompt)
@@ -304,9 +310,14 @@ run if the open scene has unsaved changes.
   does not (common when Unity is driven from outside), the events are dropped or half-processed (an action can
   stay "pressed"). `SetForegroundWindow` and `EditorWindow.Focus()` did not restore it. Check `Application.isFocused`
   first; if it is false, test the logic with direct calls (e.g. the interactor's current target's `Interact()`).
+- Domain reload is off on entering Play Mode (Enter Play Mode Options). Statics survive between sessions, so cached
+  Unity objects must be checked with `== null`, never `??` / `??=` (a destroyed clip is not C# null; see `ProceduralSfx.Cached`).
 - Videos: run the game with `Time.captureFramerate = 30`, capture each frame with `ScreenCapture.CaptureScreenshot`
   (with the Game view set to a fixed 1280x720) and encode the frames with ffmpeg (it is installed through winget).
-  Unity Recorder is not installed.
+  Unity Recorder is not installed. For a gameplay video with sound, inject a step at the start of the `Update` phase of the
+  `PlayerLoop` (one call per game frame): it captures the frame, renders the audio with `AudioRenderer.Render` into a WAV,
+  and drives the player through `StarterAssetsInputs.move/jump/sprint` plus direct yaw/pitch (`_cinemachineTargetPitch`).
+  Restore the original player loop before leaving Play Mode.
 - Automated input uses a virtual keyboard (`InputSystem.QueueStateEvent`) with `cursorInputForLook = false`,
   so that real mouse/keyboard input doesn't interfere.
 - Restore `runInBackground` and `editorInputBehaviorInPlayMode` after tests.

@@ -53,6 +53,8 @@ namespace Starfall.UI
 
         private IReadOnlyList<QuestionData> questions;
         private int currentIndex;
+        // optionOrder[button] = index of the question option shown on that button (shuffled per question).
+        private readonly int[] optionOrder = new int[QuestionData.OPTION_COUNT];
         private bool lastAnswerCorrect;
         private Action onCompleted;
         private Action onCancelled;
@@ -62,6 +64,12 @@ namespace Starfall.UI
 
         /// <summary>Frame on which the panel last closed; lets other Esc handlers ignore the closing key press.</summary>
         public int ClosedFrame { get; private set; } = -1;
+
+        /// <summary>The question on screen (null when closed). Used by automated playthroughs.</summary>
+        public QuestionData CurrentQuestion => IsOpen && questions != null ? questions[currentIndex] : null;
+
+        /// <summary>Button index currently showing the question's correct option.</summary>
+        public int CorrectButtonIndex => CurrentQuestion == null ? -1 : System.Array.IndexOf(optionOrder, CurrentQuestion.CorrectIndex);
 
         private void Awake()
         {
@@ -136,14 +144,24 @@ namespace Starfall.UI
             progressText.text = $"Question {currentIndex + 1} / {questions.Count}";
             questionText.text = question.QuestionText;
 
+            // Shuffle the answer order every time, so the position of the right answer can't be memorized.
+            var filled = new List<int>(QuestionData.OPTION_COUNT);
+            for (int i = 0; i < question.Options.Count && i < optionOrder.Length; i++)
+            {
+                if (!string.IsNullOrEmpty(question.Options[i])) filled.Add(i);
+            }
+            QuestionPool.Shuffle(filled);
+            for (int i = 0; i < optionOrder.Length; i++) optionOrder[i] = i < filled.Count ? filled[i] : -1;
+
             for (int i = 0; i < optionButtons.Length; i++)
             {
                 var option = optionButtons[i];
-                bool hasOption = i < question.Options.Count && !string.IsNullOrEmpty(question.Options[i]);
+                int source = optionOrder[i];
+                bool hasOption = source >= 0;
                 option.button.gameObject.SetActive(hasOption);
                 if (!hasOption) continue;
 
-                option.label.text = $"{(char)('A' + i)})  {question.Options[i]}";
+                option.label.text = $"{(char)('A' + i)})  {question.Options[source]}";
                 option.background.color = normalColor;
                 option.button.interactable = true;
             }
@@ -154,7 +172,7 @@ namespace Starfall.UI
         private void SelectOption(int index)
         {
             var question = questions[currentIndex];
-            lastAnswerCorrect = question.IsCorrect(index);
+            lastAnswerCorrect = question.IsCorrect(optionOrder[index]);
 
             foreach (var option in optionButtons) option.button.interactable = false;
             optionButtons[index].background.color = lastAnswerCorrect ? correctColor : wrongColor;

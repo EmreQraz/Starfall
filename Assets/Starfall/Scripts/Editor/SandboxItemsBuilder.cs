@@ -76,7 +76,7 @@ namespace Starfall.EditorTools
             SetFields(device, so =>
             {
                 so.FindProperty("deviceName").stringValue = "test console";
-                SetObjectArray(so.FindProperty("questions"), new Object[] { Question("L1_D1_Q1_IfElse") });
+                SetObjectArray(so.FindProperty("questionPool"), new Object[] { Question("L1_D1_Q1_IfElse") });
                 so.FindProperty("requiredItem").objectReferenceValue = wrench.Item;
                 so.FindProperty("missingItemHint").stringValue = "A wrench is hovering somewhere in this room.";
                 SetObjectArray(so.FindProperty("deactivateOnRepair"), new Object[] { malfunction });

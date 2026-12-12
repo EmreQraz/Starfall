@@ -267,15 +267,15 @@ namespace Starfall.EditorTools
             var e = ENGINE_POSITION;
             var housing = BuildFault(parent, engine, "Fault1_EngineHousing", "engine housing", "Repair", "Finish repair",
                 center: e + new Vector3(-2.35f, 1.75f, 1.0f), size: new Vector3(0.9f, 1.9f, 2.6f), outward: Vector3.left,
-                questions: new[] { "L2_D1_Q1_ForLoop", "L2_D1_Q2_ArrayIndex" }, item: ItemKind.Hammer,
+                questionPrefix: "L2_D1_", item: ItemKind.Hammer,
                 hint: "Search ROOM 1, west of the engine.", broken: "Housing_Broken", fixedPart: "Housing_Fixed");
             var coupling = BuildFault(parent, engine, "Fault2_FuelCoupling", "fuel coupling", "Repair", "Finish repair",
                 center: e + new Vector3(2.5f, 1.35f, 0.9f), size: new Vector3(0.9f, 1.3f, 2.2f), outward: Vector3.right,
-                questions: new[] { "L2_D2_Q1_Parameters", "L2_D2_Q2_ReturnValue" }, item: ItemKind.Wrench,
+                questionPrefix: "L2_D2_", item: ItemKind.Wrench,
                 hint: "Search ROOM 2, east of the engine.", broken: "Coupling_Broken", fixedPart: "Coupling_Fixed");
             var port = BuildFault(parent, engine, "Fault3_FuelPort", "fuel cell", "Install", "Install fuel cell",
                 center: e + new Vector3(0f, 0.85f, -7.6f), size: new Vector3(1.4f, 1.7f, 1.2f), outward: Vector3.back,
-                questions: new[] { "L2_D3_Q1_Or", "L2_D3_Q2_Break" }, item: ItemKind.FuelCell,
+                questionPrefix: "L2_D3_", item: ItemKind.FuelCell,
                 hint: "Search ROOM 3, south of the engine.", broken: null, fixedPart: "FuelCell_Installed");
 
             UnityEventTools.AddStringPersistentListener(housing.OnRepaired, tracker.Complete, "fault1");
@@ -285,7 +285,7 @@ namespace Starfall.EditorTools
         }
 
         private static RepairableDevice BuildFault(Transform parent, GameObject engine, string name, string deviceName,
-            string verb, string finishLabel, Vector3 center, Vector3 size, Vector3 outward, string[] questions,
+            string verb, string finishLabel, Vector3 center, Vector3 size, Vector3 outward, string questionPrefix,
             ItemKind item, string hint, string broken, string fixedPart)
         {
             var go = new GameObject(name, typeof(BoxCollider));
@@ -309,7 +309,7 @@ namespace Starfall.EditorTools
                 so.FindProperty("deviceName").stringValue = deviceName;
                 so.FindProperty("actionVerb").stringValue = verb;
                 so.FindProperty("finishLabel").stringValue = finishLabel;
-                SetObjectArray(so.FindProperty("questions"), questions.Select(q => (Object)Question(q)).ToList());
+                SetObjectArray(so.FindProperty("questionPool"), QuestionsWithPrefix(questionPrefix));
                 so.FindProperty("requiredItem").objectReferenceValue = ItemAssetBuilder.Item(item);
                 so.FindProperty("missingItemHint").stringValue = hint;
                 SetObjectArray(so.FindProperty("activateOnRepair"),

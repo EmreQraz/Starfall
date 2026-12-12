@@ -1,3 +1,5 @@
+using System.Collections.Generic;
+using System.Linq;
 using Starfall.Combat;
 using Starfall.Devices;
 using Starfall.Interaction;
@@ -113,6 +115,22 @@ namespace Starfall.EditorTools
             var q = AssetDatabase.LoadAssetAtPath<QuestionData>(QUESTIONS + name + ".asset");
             if (q == null) throw new System.IO.FileNotFoundException($"Question asset missing: {QUESTIONS}{name}.asset");
             return q;
+        }
+
+        /// <summary>
+        /// A device's question pool: every QuestionData in Data/Questions whose name starts with the prefix
+        /// (e.g. "L2_D1_"), sorted by name. New questions named that way join the pool on the next scene build.
+        /// </summary>
+        public static List<Object> QuestionsWithPrefix(string prefix)
+        {
+            var pool = AssetDatabase.FindAssets("t:QuestionData", new[] { QUESTIONS.TrimEnd('/') })
+                .Select(AssetDatabase.GUIDToAssetPath)
+                .Where(path => System.IO.Path.GetFileName(path).StartsWith(prefix))
+                .OrderBy(path => path)
+                .Select(path => (Object)AssetDatabase.LoadAssetAtPath<QuestionData>(path))
+                .ToList();
+            if (pool.Count == 0) throw new System.IO.FileNotFoundException($"No question assets named {QUESTIONS}{prefix}*");
+            return pool;
         }
 
         /// <summary>

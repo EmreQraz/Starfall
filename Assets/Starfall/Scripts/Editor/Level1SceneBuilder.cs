@@ -189,7 +189,7 @@ namespace Starfall.EditorTools
             SetFields(device, so =>
             {
                 so.FindProperty("deviceName").stringValue = "door panel";
-                SetObjectArray(so.FindProperty("questions"), new Object[] { Question("L1_D1_Q1_IfElse"), Question("L1_D1_Q2_And") });
+                SetObjectArray(so.FindProperty("questionPool"), QuestionsWithPrefix("L1_D1_"));
                 so.FindProperty("doorToOpen").objectReferenceValue = cabinDoor;
                 SetObjectArray(so.FindProperty("activateOnRepair"),
                     corridorLights.Append(repairedGlow.gameObject).Cast<Object>().ToList());
@@ -211,7 +211,7 @@ namespace Starfall.EditorTools
             SetFields(device, so =>
             {
                 so.FindProperty("deviceName").stringValue = "corridor terminal";
-                SetObjectArray(so.FindProperty("questions"), new Object[] { Question("L1_D2_Q3_Assignment"), Question("L1_D2_Q4_Float") });
+                SetObjectArray(so.FindProperty("questionPool"), QuestionsWithPrefix("L1_D2_"));
                 SetObjectArray(so.FindProperty("activateOnRepair"),
                     exitLights.Append(repairedGlow.gameObject).Cast<Object>().ToList());
                 SetObjectArray(so.FindProperty("deactivateOnRepair"), new Object[] { malfunction });

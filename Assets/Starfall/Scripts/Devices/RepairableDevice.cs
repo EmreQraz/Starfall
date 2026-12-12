@@ -7,6 +7,7 @@ using Starfall.Questions;
 using Starfall.UI;
 using UnityEngine;
 using UnityEngine.Events;
+using UnityEngine.Serialization;
 
 namespace Starfall.Devices
 {
@@ -19,6 +20,7 @@ namespace Starfall.Devices
     /// <summary>
     /// A broken device the player repairs by answering all of its questions correctly. It can also require
     /// an item (e.g. a hammer): without it the prompt says "Requires Hammer" and the panel does not open.
+    /// The questions are picked at random from a pool when the scene starts, so they change every playthrough.
     /// Needs a (non-trigger) collider on itself or a child so the interactor can hit it.
     /// </summary>
     public class RepairableDevice : MonoBehaviour, IInteractable, IBlockedInteractable
@@ -28,7 +30,11 @@ namespace Starfall.Devices
         [SerializeField] private string actionVerb = "Repair";
         [Tooltip("Label of the question panel's button after the last correct answer.")]
         [SerializeField] private string finishLabel = "Finish repair";
-        [SerializeField] private List<QuestionData> questions = new List<QuestionData>();
+        [Tooltip("Every question on this device's topic. Each time the scene starts, questionsPerRepair of them are picked at random.")]
+        [FormerlySerializedAs("questions")]
+        [SerializeField] private List<QuestionData> questionPool = new List<QuestionData>();
+        [Tooltip("How many pool questions the player must answer (0 = all of them).")]
+        [SerializeField, Min(0)] private int questionsPerRepair = 2;
 
         [Header("Required item (optional)")]
         [SerializeField] private ItemData requiredItem;
@@ -55,6 +61,9 @@ namespace Starfall.Devices
         public bool IsRepaired => State == DeviceState.Repaired;
         public string DeviceName => deviceName;
 
+        /// <summary>The questions picked from the pool for this playthrough.</summary>
+        public IReadOnlyList<QuestionData> ActiveQuestions => activeQuestions;
+
         public ItemData RequiredItem => requiredItem;
         public bool HasRequiredItem => requiredItem == null || (Inventory != null && Inventory.Has(requiredItem));
 
@@ -63,10 +72,12 @@ namespace Starfall.Devices
         public string BlockedPrompt => !IsRepaired && !HasRequiredItem ? $"Requires {requiredItem.DisplayName}" : null;
 
         private PlayerInventory inventory;
+        private List<QuestionData> activeQuestions;
         private PlayerInventory Inventory => inventory != null ? inventory : inventory = PlayerInventory.FindPlayer();
 
         private void Awake()
         {
+            activeQuestions = QuestionPool.Pick(questionPool, questionsPerRepair);
             if (questionPanel == null) questionPanel = FindAnyObjectByType<QuestionPanel>();
             if (questionPanel == null)
             {
@@ -77,7 +88,7 @@ namespace Starfall.Devices
         public void Interact()
         {
             if (!CanInteract) return;
-            questionPanel.Open($"{actionVerb.ToUpperInvariant()}: {deviceName.ToUpperInvariant()}", questions, Repair,
+            questionPanel.Open($"{actionVerb.ToUpperInvariant()}: {deviceName.ToUpperInvariant()}", activeQuestions, Repair,
                 finishText: finishLabel);
         }
 
