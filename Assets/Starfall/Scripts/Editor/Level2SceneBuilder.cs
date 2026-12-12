@@ -100,6 +100,8 @@ namespace Starfall.EditorTools
             AddCombatPlayer(capsule, camera, PLAYER_HEALTH, startEquipped: true);
             var spawn = Group("Spawn_EngineBay");
             spawn.SetPositionAndRotation(new Vector3(22f, 0.1f, 4f), Quaternion.Euler(0f, -20f, 0f));
+            capsule.AddComponent<PlatformRider>();
+            capsule.AddComponent<CameraFeedback>();
             var respawn = capsule.AddComponent<PlayerRespawn>();
             SetFields(respawn, so => so.FindProperty("startPoint").objectReferenceValue = spawn);
             AddCheckpoint("Checkpoint_EngineBay", env, HUB.Center(2f), new Vector3(29f, 4f, 29f), spawn);
@@ -110,7 +112,11 @@ namespace Starfall.EditorTools
 
             var items = Group("Items");
             BuildRoom1Encounter(Group("Room1Encounter"), room1Door, items, tracker);
-            AddItem(ItemKind.Wrench, items, new Vector3(ROOM2.x0 + 3f, PICKUP_HOVER_Y, ROOM2.Center().z), tracker, "wrench");
+            var wrench = AddItem(ItemKind.Wrench, items, new Vector3(ROOM2.X1 - 3f, PICKUP_HOVER_Y, ROOM2.Center().z), tracker, "wrench");
+            var bridge = BuildRoom2Course(Group("Room2Course"));
+            UnityEventTools.AddVoidPersistentListener(wrench.OnPickedUp, bridge.Open);
+            UnityEventTools.AddStringPersistentListener(wrench.OnPickedUp, tracker.Announce,
+                "MAINTENANCE BRIDGE EXTENDED\n<size=60%>Take the bridge back to the engine bay</size>");
             AddItem(ItemKind.FuelCell, items, room3, tracker, "fuel");
 
             var manager = new GameObject("LevelManager").AddComponent<LevelManager>();
@@ -613,6 +619,113 @@ namespace Starfall.EditorTools
             AddCheckpoint("Checkpoint_Room2Entry", parent, new Vector3(ROOM2.x0 + 3f, 2f, 15f), new Vector3(5f, 4f, 17f), entry);
             EmergencyLight(parent, new Vector3(ROOM2.x0, 3.1f, 9f), 0f, 10f);
             return ROOM2;
+        }
+
+        // ---------- ROOM 2 parkour ----------
+
+        /// <summary>
+        /// Platforms across the ROOM 2 pit, easy to hard: short level gaps, then steps up, a rest platform with a
+        /// checkpoint, a platform shuttling along the course, a small step and one sliding sideways in front of
+        /// the far ledge. Gaps are 1.5-2.5 m (walking jump 3.2 m, sprint jump 4.8 m); every platform is on the
+        /// Default layer so FirstPersonController grounds on it. Returns the maintenance bridge (a Door that
+        /// raises it out of the pit), opened when the wrench is taken so the way back is safe.
+        /// </summary>
+        private static Door BuildRoom2Course(Transform parent)
+        {
+            var metal = Level2AssetBuilder.Lit("M_PlatformMetal", new Color(0.16f, 0.17f, 0.19f), 0.45f, 0.7f);
+            var edge = Level2AssetBuilder.Emissive(Level2AssetBuilder.Lit("M_PlatformEdge", ROOM2_COLOR, 0.5f, 0f), ROOM2_COLOR * 2.2f);
+            var hazard = Level2AssetBuilder.Lit("M_PanelStripe", ROOM1_COLOR, 0.4f, 0.2f);
+
+            // (centre x, centre z, top y, size x, size z)
+            var platforms = new (float x, float z, float top, float sx, float sz)[]
+            {
+                (48.75f, 15f, 0f, 2.5f, 3f),     // gap 1.5, level
+                (53.25f, 15.5f, 0.4f, 2.5f, 2.5f), // gap 2.0, up 0.4
+                (57.5f, 14.5f, 0.9f, 2f, 2f),   // gap 2.0, up 0.5
+                (63f, 15f, 0.9f, 4f, 6f),       // gap 2.5, level: rest platform with a checkpoint
+                (75f, 13f, 0.9f, 2f, 2f),       // reached from the shuttling platform (gap 1.5)
+            };
+            for (int i = 0; i < platforms.Length; i++)
+            {
+                var (x, z, top, sx, sz) = platforms[i];
+                var p = BuildPlatform($"Platform_{i + 1}", parent, new Vector3(x, top, z), new Vector2(sx, sz), metal, edge, hazard);
+                Block(PrimitiveType.Cube, p, new Vector3(0f, (ROOM2_PIT_Y - top) / 2f - 0.5f, 0f),
+                    new Vector3(0.7f, top - ROOM2_PIT_Y - 1f, 0.7f), metal);                       // support column into the pit
+            }
+
+            // Moving platforms: one shuttles along the course, the last one slides sideways in front of the ledge.
+            var shuttle = BuildPlatform("MovingPlatform_1", parent, new Vector3(67.75f, 0.9f, 15f), new Vector2(2.5f, 2.5f), metal, edge, hazard);
+            AddMover(shuttle, new Vector3(67.75f, 0.9f, 15f), new Vector3(71.25f, 0.9f, 15f), 2.4f, 1.2f, 0f);
+            var slider = BuildPlatform("MovingPlatform_2", parent, new Vector3(78.75f, 0f, 13f), new Vector2(2.5f, 2.5f), metal, edge, hazard);
+            AddMover(slider, new Vector3(78.75f, 0f, 13f), new Vector3(78.75f, 0f, 19f), 2.8f, 1.3f, 0.35f);
+
+            foreach (var (x, z) in new[] { (51f, 15f), (60f, 15f), (69.5f, 15f), (78f, 15f) })
+            {
+                var light = CreatePointLight("CourseLight", parent, new Vector3(x, 5.5f, z), new Color(0.65f, 0.85f, 1f), 3.5f, 9f);
+                light.shadows = LightShadows.None;
+            }
+
+            var rest = Group("Spawn_Room2Rest", parent);
+            rest.SetPositionAndRotation(new Vector3(62.5f, 1f, 15f), Quaternion.Euler(0f, 90f, 0f));
+            AddCheckpoint("Checkpoint_Room2Rest", parent, new Vector3(63f, 2.4f, 15f), new Vector3(4f, 3f, 6f), rest);
+            var far = Group("Spawn_Room2Far", parent);
+            far.SetPositionAndRotation(new Vector3(84f, 0.1f, 15f), Quaternion.Euler(0f, 270f, 0f));
+            AddCheckpoint("Checkpoint_Room2Far", parent, new Vector3(85f, 2f, 15f), new Vector3(6f, 4f, 17f), far);
+
+            BuildSign("Sign_Room2Hint", parent, "HOLD SHIFT TO SPRINT", new Vector3(ROOM2.x0 + 3f, 2.8f, ROOM2.Z1 - 0.05f),
+                Vector3.back, ROOM2_COLOR, width: 3.2f, height: 0.5f, fontSize: 70f);
+
+            // Maintenance bridge along the north wall, hidden in the pit until the wrench is taken.
+            const float BRIDGE_Z = 22f, BRIDGE_DROP = 6f;
+            float bridgeStart = ROOM2.x0 + SEGMENT, bridgeEnd = ROOM2.X1 - SEGMENT;
+            var bridgeRoot = Group("MaintenanceBridge", parent);
+            bridgeRoot.position = new Vector3((bridgeStart + bridgeEnd) / 2f, 0f, BRIDGE_Z);
+            var deck = BuildPlatform("Deck", bridgeRoot, bridgeRoot.position, new Vector2(bridgeEnd - bridgeStart, 2.2f), metal, edge, hazard);
+            deck.position += Vector3.down * BRIDGE_DROP;
+            var bridge = bridgeRoot.gameObject.AddComponent<Door>();
+            var bridgeSfx = AddSfx(bridgeRoot.gameObject, SfxEmitter.Sound.HatchOpen, 1f, spatial: false);
+            SetFields(bridge, so =>
+            {
+                var leaves = so.FindProperty("leaves");
+                leaves.arraySize = 1;
+                leaves.GetArrayElementAtIndex(0).FindPropertyRelative("transform").objectReferenceValue = deck;
+                leaves.GetArrayElementAtIndex(0).FindPropertyRelative("openOffset").vector3Value = Vector3.up * BRIDGE_DROP;
+                so.FindProperty("duration").floatValue = 3f;
+                so.FindProperty("sound").objectReferenceValue = null;
+            });
+            UnityEventTools.AddVoidPersistentListener(bridge.OnOpened, bridgeSfx.Play);
+            return bridge;
+        }
+
+        /// <summary>A metal platform whose top is at position.y, with glowing edges and hazard-striped ends.</summary>
+        private static Transform BuildPlatform(string name, Transform parent, Vector3 position, Vector2 size, Material metal, Material edge,
+            Material hazard)
+        {
+            const float THICKNESS = 0.5f;
+            var root = Group(name, parent);
+            root.position = position;
+            var body = GameObject.CreatePrimitive(PrimitiveType.Cube);       // keeps its BoxCollider: this is the floor
+            body.name = "Body";
+            body.transform.SetParent(root, false);
+            body.transform.localPosition = new Vector3(0f, -THICKNESS / 2f, 0f);
+            body.transform.localScale = new Vector3(size.x, THICKNESS, size.y);
+            body.GetComponent<Renderer>().sharedMaterial = metal;
+            foreach (float side in new[] { -1f, 1f })
+            {
+                Block(PrimitiveType.Cube, root, new Vector3(0f, -0.04f, side * (size.y / 2f + 0.015f)), new Vector3(size.x, 0.06f, 0.04f), edge);
+                Block(PrimitiveType.Cube, root, new Vector3(side * (size.x / 2f + 0.015f), -0.04f, 0f), new Vector3(0.04f, 0.06f, size.y), edge);
+                Block(PrimitiveType.Cube, root, new Vector3(side * (size.x / 2f - 0.12f), 0.004f, 0f), new Vector3(0.18f, 0.01f, size.y - 0.1f), hazard);
+            }
+            return root;
+        }
+
+        private static void AddMover(Transform platform, Vector3 a, Vector3 b, float travel, float pause, float phase)
+        {
+            var mover = platform.gameObject.AddComponent<MovingPlatform>();
+            mover.Configure(a, b, travel, pause);
+            SetFields(mover, so => so.FindProperty("startPhase").floatValue = phase);
+            var glow = CreatePointLight("UnderGlow", platform, platform.position + Vector3.down * 0.8f, ROOM2_COLOR, 2f, 4f);
+            glow.shadows = LightShadows.None;
         }
 
         /// <summary>ROOM 3: a long corridor running south from the hub. Returns the fuel cell position.</summary>
